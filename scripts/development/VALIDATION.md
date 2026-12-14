@@ -26,3 +26,5 @@ The verifier reads the supplied locked evidence and checks recorded failures as 
 * V09 separates fixed-evolution Gaussian conditioning, calendar-weight uncertainty conditional on issued records, and rolling estimation under delayed observations. Keep independent histories as the unit for Monte Carlo errors.
 * V10 profiles two backends and exercises restart. Rebuilding with sanitizers is a separate compiler step. The ordered high-resolution profile checks the three large cases flagged in the 48-node timings.
 * V11 separates an archived four-cell article comparison from independent ridge readouts on the toy recursion. v11_desn.R validates the pinned blobs and can ingest a completed series from the article. See DESN/README.md in the evidence. v11_protocol.md describes the independent pilot. Require original draw caches and source configuration for full historical replication. No existing article results should be replaced from this pilot.
+
+The [R004 correction plan](CORRECTION_PLAN.md) sets the order of the remaining package and Q-DESN checks and the decisions needed before confirmation.
