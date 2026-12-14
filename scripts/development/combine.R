@@ -1,0 +1,11 @@
+# Add the same adjustment opportunities to the frequentist controls.
+args <- commandArgs(TRUE)
+x <- read.csv(args[1],stringsAsFactors=FALSE)
+y <- read.csv(args[2],stringsAsFactors=FALSE)
+keys <- c("rep","law","p","method")
+k <- intersect(unique(x$method),unique(y$method))
+stopifnot(length(k)==4)
+z <- merge(x,y,by=keys)
+stopifnot(nrow(z)==sum(x$method%in%k),max(abs(z$excess.x-z$excess.y))<1e-12)
+z <- rbind(x,y[!y$method%in%k,])
+write.csv(z,args[3],row.names=FALSE)

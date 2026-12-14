@@ -1,0 +1,72 @@
+# Run from an installed development build. The child processes inherit R_LIBS_USER.
+args <- commandArgs(TRUE)
+value <- function(key, default) {
+  x <- grep(paste0("^--",key,"="),args,value=TRUE)
+  if(length(x)) sub("^[^=]+=","",x[1]) else default
+}
+mode <- match.arg(value("mode","quick"),c("quick","standard","extended"))
+workers <- as.integer(value("workers","1"))
+stopifnot(workers>=1L,as.character(packageVersion("exdqlm"))=="1.1.2.9000")
+here <- dirname(normalizePath(sub("^--file=","",grep("^--file=",commandArgs(),value=TRUE)[1])))
+out <- value("out",file.path("results",mode))
+dir.create(out,showWarnings=FALSE,recursive=TRUE)
+out <- normalizePath(out)
+stamp <- file.path(out,"session.txt")
+if(file.exists(stamp)) stop("Choose a new directory for this run to avoid mixing builds")
+library(exdqlm)
+capture.output(sessionInfo(),Sys.getenv(c("OPENBLAS_NUM_THREADS","OMP_NUM_THREADS")),file=stamp)
+run <- function(script,...) {
+  cmd <- c(file.path(here,paste0(script,".R")),as.character(c(...)))
+  n <<- n+1L
+  log <- file.path(out,sprintf("%02d-%s.log",n,script))
+  message(script," -> ",log)
+  rc <- system2(file.path(R.home("bin"),"Rscript"),shQuote(cmd),stdout=log,stderr=log)
+  if(rc!=0L) stop("Failed ",script,". See ",log)
+}
+n <- 0L
+full <- mode!="quick"
+if(full) for(id in 0:4) run("extended",id)
+if(!full) testthat::test_package("exdqlm",filter="^scale-",reporter="summary",stop_on_failure=TRUE)
+dest <- function(x) file.path(out,x)
+for(s in c("oracle_intercept","oracle_elbo","oracle_quadrature","oracle_chains"))
+  run(s,dest("oracle"),if(full)"standard" else mode)
+run("refine",dest("oracle"))
+run("cpp_benchmark",dest("cpp"),if(full)"standard" else mode)
+run("cpp_stress",dest("cpp"),if(full)"standard" else mode)
+run("dynamic_matrix",dest("dynamic"))
+run("dynamic",dest("dynamic"),if(full)20 else 2)
+run("shrink_oracle",dest("shrink"),if(full)"standard" else mode)
+run("shrinkage",dest("shrink"),if(full)"standard" else mode,workers,"cpp")
+run("confirm_scalar",dest("confirm"),if(full)"extended" else mode)
+run("confirm_exact",dest("confirm"))
+run("uq_blocks",dest("uq"),if(full)250 else 5,if(full)399 else 19)
+run("uq_coverage",dest("uq"),if(full)80 else 3,if(full)99 else 19,workers)
+run("uq_report",dest("uq"))
+run("illustrate",dest("competition"))
+nr <- switch(mode,quick=2,standard=12,extended=60)
+run("competition",dest("fits"),nr,workers,1,48,"cpp")
+run("competition",dest("controls"),nr,workers,1,48,"cpp","controls")
+run("combine",dest("fits/results.csv"),dest("controls/results.csv"),dest("competition/combined.csv"))
+run("rank",dest("competition/combined.csv"),dest("competition"))
+run("contrasts",dest("competition/combined.csv"),dest("competition"))
+combined <- dest("competition/combined.csv")
+if(any(read.csv(combined)$flagged)) {
+  run("competition",dest("refined"),nr,workers,1,48,"cpp","repair",combined)
+  combined <- dest("refined/results.csv")
+}
+run("rank",combined,dest("competition/refined"))
+run("contrasts",combined,dest("competition/refined"))
+run("competition",dest("flat"),nr,workers,1,48,"cpp","flat")
+run("rank",dest("flat/results.csv"),dest("competition/flat"))
+run("scales",combined,dest("flat/results.csv"),dest("competition"))
+if(full) {
+  run("competition",dest("split"),if(mode=="extended")15 else 4,workers,101,48,"cpp","split")
+  run("rank",dest("split/results.csv"),dest("competition/split"))
+  run("competition",dest("fine"),12,workers,1,96,"cpp")
+  run("rank",dest("fine/results.csv"),dest("competition/K96"))
+  run("parity",dest("fits/results.csv"),dest("fine/results.csv"),dest("competition/K96_compare.csv"))
+  run("competition",dest("R"),12,workers,1,48,"R")
+  run("parity",dest("fits/results.csv"),dest("R/results.csv"),dest("competition/R_compare.csv"))
+}
+if(mode=="extended") run("competition",dest("MCMC"),2,workers,71,48,"cpp","mcmc")
+message("Results at ",out)
