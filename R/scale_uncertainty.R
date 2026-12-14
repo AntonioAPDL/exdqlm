@@ -10,7 +10,7 @@
 }
 
 .scale_interval <- function(draws,point,level,interval) {
-  if(any(!is.finite(draws)) || !length(point) || length(point)!=ncol(draws))
+  if(any(!is.finite(draws)) || any(!is.finite(point)) || !length(point) || length(point)!=ncol(draws))
     stop("Non-finite or misaligned bootstrap results")
   probs <- c(1-level,1+level)/2
   lim <- matrix(apply(draws,2,stats::quantile,probs=probs,type=7,names=FALSE),2)
@@ -20,7 +20,51 @@
 
 .scale_random_mass <- function(B,n) {
   x <- matrix(stats::rexp(B*n),B,n)
-  n*x/rowSums(x)
+  .scale_normalize(x,B,n)
+}
+
+# Normalize on the row scale so large, finite supplied masses cannot overflow.
+.scale_normalize <- function(w, B, n) {
+  if(!is.matrix(w) || !is.numeric(w) || !all(dim(w)==c(B,n)) ||
+     any(!is.finite(w)) || any(w<=0)) stop("Expected positive B by n weights")
+  w <- w/apply(w, 1L, max)
+  w <- n*w/rowSums(w)
+  if(any(w<=0)) stop("Mass ratio exceeds numerical range")
+  w
+}
+
+# Use the same directory for staging and committing each completed replicate.
+# An interrupted write never becomes a completed checkpoint.
+.scale_save <- function(x, path) {
+  tmp <- tempfile("replicate-", tmpdir=dirname(path))
+  on.exit(unlink(tmp))
+  saveRDS(x, tmp)
+  if(!file.rename(tmp,path)) stop("Cannot commit bootstrap checkpoint")
+}
+
+.scale_checkpoint <- function(path, inputs) {
+  if(!is.character(path) || length(path)!=1L || is.na(path) || !nzchar(path))
+    stop("Expected a checkpoint directory")
+  if(!dir.exists(path) && !dir.create(path, recursive=TRUE))
+    stop("Cannot create bootstrap checkpoint directory")
+  tmp <- tempfile("signature-")
+  on.exit(unlink(tmp))
+  # Normalize closure environments across saveRDS/readRDS before hashing.
+  # The first serialization can differ from a restored fit even when both
+  # carry identical recipe values and code.
+  stable <- unserialize(serialize(inputs,NULL,version=2))
+  saveRDS(stable,tmp,version=2,compress=FALSE)
+  key <- unname(tools::md5sum(tmp))
+  if(is.na(key)) stop("Cannot verify checkpoint inputs")
+  manifest <- file.path(path, "exal-uncertainty.rds")
+  if(file.exists(manifest)) {
+    if(!identical(readRDS(manifest),key))
+      stop("Checkpoint inputs differ. Use the original inputs or a new directory")
+  } else {
+    if(length(list.files(path))) stop("Choose an empty checkpoint directory")
+    .scale_save(key,manifest)
+  }
+  key
 }
 
 .scale_refit <- function(fit,w,refit) {
@@ -35,11 +79,36 @@
   } else {
     args <- fit$scale_refit
     if(is.null(args)) stop("Legacy fit needs an explicit refit(weights) function or fit with scale_model = exal_scale()")
+    # Static variational location and scale summaries are analytic moments.
+    # Retain the smallest legal draw count for internal refits only.
+    if(identical(args$engine,"LDVB")) args$n <- 1L
     args$W <- w
     b <- do.call(.scale_fit,args)
   }
   if(identical(b$converged,FALSE)) stop("Variational refit did not converge")
   b
+}
+
+# For fixed issued records only the masses vary. Sort once per calibration
+# cell. A two-parameter fit still needs its complete convex profile.
+.scale_block_shifter <- function(x,method) {
+  if(!method %in% c("global","standardized","risk"))
+    return(function(w) .scale_shifts(x,w,method))
+  groups <- split(seq_len(nrow(x)),.scale_groups(x))
+  cells <- lapply(groups,function(j) {
+    e <- x$y[j]-x$raw_q[j]
+    if(method!="global") e <- e/x$spread[j]
+    if(any(!is.finite(e))) stop("Non-finite residual")
+    list(j=j, order=order(e), e=e, tau=x$level[j[1L]])
+  })
+  function(w) vapply(cells,function(cell) {
+    mass <- w[cell$j]
+    if(method=="risk") mass <- mass*x$spread[cell$j]
+    if(!is.finite(sum(mass)) || sum(mass)<=0) stop("Invalid calibration masses")
+    hit <- which(cumsum(mass[cell$order])>=cell$tau*sum(mass))[1L]
+    c0 <- cell$e[cell$order[hit]]
+    if(method=="global") c(c0,0) else c(0,c0)
+  },numeric(2))
 }
 
 #' Paired refit or calendar-block uncertainty for a quantile estimator
@@ -58,26 +127,56 @@
 #' @param block_length Positive calendar block width for forecast records.
 #' @param weights Optional positive B by n matrix for shared paired weights.
 #' @param monotone Enforce monotonicity for each future forecast replicate.
+#' @param workers Number of Unix fork workers for independent outer replicates.
+#'   Use one (the default) in graphical sessions, on Windows, or when linked
+#'   numeric libraries are unsafe to fork. Set BLAS and OpenMP threads to one
+#'   before starting R when forking.
+#' @param checkpoint Optional private directory for completed replicates.
+#'   Supply a seed and reuse the same saved fit, package build, RNG settings
+#'   and inputs to resume. Use a new directory after changing code or external
+#'   dependencies. Do not share one directory across concurrent calls.
+#'   Custom refit callbacks are ineligible because their state is not verified.
+#' @param split_weights Optional positive B by calibration-size matrix for
+#'   held-out data. It should be generated independently of the fitting masses.
+#' @details Masses and replicate-specific seeds are generated in the parent.
+#'   With a seed, scheduling and resume order leave the estimates unchanged.
+#'   Any failed replicate stops inference. The exalRefitError condition records
+#'   its index, seed and masses. Re-run with the same checkpoint to recompute
+#'   missing entries. The mean_mcse field describes simulation error of the
+#'   outer mean, assuming independent replicates. It does not assess endpoints
+#'   or quantify mixing of inner MCMC chains.
 #' @return An exalUncertainty object with pointwise intervals, outer estimates,
 #'   shifts and resampling metadata. No general coverage guarantee applies.
 #' @export
 exal_uncertainty <- function(object,B=399L,newdata=NULL,future_scale=NULL,
                              level=.95,interval=c("percentile","basic"),seed=NULL,
-                             refit=NULL,block_length=NULL,weights=NULL,monotone=FALSE) {
+                             refit=NULL,block_length=NULL,weights=NULL,monotone=FALSE,
+                             workers=1L,checkpoint=NULL,split_weights=NULL) {
   interval <- match.arg(interval)
   .scale_count(B,2)
+  .scale_count(workers)
+  if(workers>1 && .Platform$OS.type=="windows")
+    stop("Use workers = 1 on Windows")
+  if(!is.null(checkpoint) && (is.null(seed) || !is.null(refit)))
+    stop("Checkpointing requires a seed and the built-in refit")
+  if(!is.null(refit) && !is.function(refit)) stop("Expected a refit function")
+  if(!is.logical(monotone) || length(monotone)!=1L || is.na(monotone))
+    stop("monotone must be TRUE or FALSE")
   if(length(level)!=1 || !is.finite(level) || level<=0 || level>=1) stop("Invalid level")
   restore <- .scale_seed(seed)
   on.exit(restore())
   if(!inherits(object,"exalCalibration")) object <- exal_calibrate(object)
   calendar <- object$target=="forecast"
+  if(!is.null(split_weights) && !isTRUE(object$split))
+    stop("split_weights requires a separate calibration split")
+  if(!calendar && monotone) stop("Monotone projection requires forecast records")
   block_ess <- NULL
-  shifts <- matrix(NA_real_,B,length(object$shift))
   split_w <- NULL
   if(calendar) {
     .scale_count(block_length)
     if(!is.null(weights) || !is.null(refit)) stop("Calendar records require shared block draws")
     x <- object$records
+    shifter <- .scale_block_shifter(x,object$method)
     block <- (x$origin-min(x$origin))%/%block_length
     j <- match(block,sort(unique(block)))
     if(length(unique(j))<2) stop("Need at least two nonempty blocks")
@@ -101,21 +200,44 @@ exal_uncertainty <- function(object,B=399L,newdata=NULL,future_scale=NULL,
     if(any(a$case_weights!=1)) stop("Paired bootstrap requires a unit-mass training sample")
     N <- length(a$y)
     if(!N) stop("Training rows required for paired inference")
-    if(is.null(weights)) weights <- .scale_random_mass(B,N)
-    if(!is.matrix(weights) || !all(dim(weights)==c(B,N)) || any(!is.finite(weights)) ||
-       any(weights<=0)) stop("Expected positive B by n weights")
-    weights <- N*weights/rowSums(weights)
-    if(object$split) split_w <- .scale_random_mass(B,object$count)
+    if(is.null(refit) && is.null(a$scale_refit))
+      stop("Legacy fit needs an explicit refit(weights) function or fit with scale_model = exal_scale()")
+    weights <- if(is.null(weights)) .scale_random_mass(B,N) else .scale_normalize(weights,B,N)
+    if(object$split) split_w <- if(is.null(split_weights)) .scale_random_mass(B,object$count) else
+      .scale_normalize(split_weights,B,object$count)
     point <- predict.exalCalibration(object,newdata,future_scale)$corrected
     target <- "static quantile estimator"
   }
-  draws <- matrix(NA_real_,B,length(point))
-  for(i in seq_len(B)) {
+  # Seed a local RNG for every refit. Never rely on scheduling or a
+  # fork-inherited stream. The parent consumes the same RNG in both modes.
+  seeds <- sample.int(.Machine$integer.max,B,replace=FALSE)
+  key <- NULL
+  if(!is.null(checkpoint)) {
+    key <- .scale_checkpoint(checkpoint, list(schema=1L, object=object,
+      newdata=newdata, future_scale=future_scale, monotone=monotone, weights=weights,
+      split=split_w, seeds=seeds, block_length=block_length, rng=RNGkind(),
+      backend=getOption("exdqlm.scale_backend","auto"), r=R.version.string))
+  }
+  one <- function(i) {
+    if(!calendar) {
+      undo <- .scale_seed(seeds[i])
+      on.exit(undo())
+    }
     tryCatch({
+      if(!is.null(key)) {
+        file <- file.path(checkpoint,sprintf("rep-%09d.rds",i))
+        if(file.exists(file)) {
+          z <- readRDS(file)
+          if(!identical(z$key,key) || !identical(z$id,i) || !identical(z$seed,seeds[i]) ||
+             length(z$draw)!=length(point) || length(z$shift)!=length(object$shift) ||
+             any(!is.finite(c(z$draw,z$shift)))) stop("Invalid saved replicate")
+          return(z)
+        }
+      }
       tmp <- object
       if(calendar) {
-        tmp$shift <- .scale_shifts(x,weights[i,],object$method)
-        draws[i,] <- if(is.null(newdata)) as.numeric(tmp$shift) else
+        tmp$shift <- shifter(weights[i,])
+        value <- if(is.null(newdata)) as.numeric(tmp$shift) else
           predict.exalCalibration(tmp,newdata,monotone=monotone)$corrected
       } else {
         tmp$fit <- .scale_refit(a,weights[i,],refit)
@@ -127,14 +249,36 @@ exal_uncertainty <- function(object,B=399L,newdata=NULL,future_scale=NULL,
           d <- .scale_static_inputs(tmp$fit)
           tmp$shift <- .scale_correction(as.numeric(tmp$fit$y)-d$m,d$r,weights[i,],a$p0,tmp$method)
         }
-        draws[i,] <- predict.exalCalibration(tmp,newdata,future_scale)$corrected
+        value <- predict.exalCalibration(tmp,newdata,future_scale)$corrected
       }
-      shifts[i,] <- as.numeric(tmp$shift)
-    },error=function(e) stop("Replicate ",i," failed: ",conditionMessage(e),call.=FALSE))
+      if(length(value)!=length(point) || length(tmp$shift)!=length(object$shift) ||
+         any(!is.finite(c(value,tmp$shift)))) stop("Non-finite or misaligned estimator")
+      z <- list(id=i, key=key, seed=seeds[i], draw=as.numeric(value), shift=as.numeric(tmp$shift))
+      if(!is.null(key)) .scale_save(z,file)
+      z
+    }, error=function(e) list(failure=conditionMessage(e)))
+  }
+  ids <- seq_len(B)
+  values <- if(workers>1)
+    parallel::mclapply(ids,one,mc.cores=min(workers,B),mc.set.seed=FALSE)
+  draws <- matrix(NA_real_,B,length(point))
+  shifts <- matrix(NA_real_,B,length(object$shift))
+  for(i in ids) {
+    z <- if(workers==1) one(i) else values[[i]]
+    if(!is.list(z) || !identical(z$id,i)) {
+      msg <- if(is.list(z) && !is.null(z$failure)) z$failure else "worker did not return a result"
+      stop(structure(list(message=paste0("Replicate ",i," failed: ",msg), call=NULL,
+                          index=i, seed=seeds[i], weights=weights[i,],
+                          split_weights=if(!is.null(split_w)) split_w[i,]),
+                     class=c("exalRefitError","error","condition")))
+    }
+    draws[i,] <- z$draw
+    shifts[i,] <- z$shift
   }
   structure(list(target=target,method=object$method,level=level,interval=interval,
                  summary=.scale_interval(draws,point,level,interval),draws=draws,
                  shifts=shifts,weights=weights,split_weights=split_w,seed=seed,
+                 replicate_seeds=seeds,mean_mcse=apply(draws,2L,stats::sd)/sqrt(B),
                  block_length=block_length,groups=if(calendar) colnames(object$shift),
                  blocks=if(calendar) block,block_ess=block_ess,successful=B,attempted=B),
             class="exalUncertainty")
@@ -155,7 +299,7 @@ exal_uncertainty <- function(object,B=399L,newdata=NULL,future_scale=NULL,
 #' @export
 exal_trajectory <- function(fit,simulate_path,refit,forecast,oracle,B=399L,level=.95,seed=NULL) {
   .scale_count(B,2)
-  if(!is.finite(level) || level<=0 || level>=1) stop("Invalid level")
+  if(length(level)!=1 || !is.finite(level) || level<=0 || level>=1) stop("Invalid level")
   restore <- .scale_seed(seed)
   on.exit(restore())
   point <- forecast(fit)
