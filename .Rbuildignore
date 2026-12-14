@@ -10,7 +10,6 @@
 ^doc$
 ^inst/doc$
 ^Meta$
-^vignettes$
 ^CRAN-SUBMISSION$
 ^MD5$
 ^notebooks$
