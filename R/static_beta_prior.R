@@ -365,6 +365,7 @@
   lp_tau <- eta_tau - .static_rhs_log1p_exp(2 * (eta_tau - log(ctrl$tau0)))
   lp_c2 <- -(ctrl$nu / 2) * eta_c2 - (ctrl$nu * ctrl$s2) / (2 * .static_rhs_safe_exp(eta_c2))
 
+  if (!is.null(ctrl$zeta2_fixed)) lp_c2 <- 0
   out <- like + lp_lam + lp_tau + lp_c2
   if (!is.finite(out)) -1e300 else out
 }
@@ -555,6 +556,7 @@
     Sigma_full <- diag(pmax(state$Sigma_diag, ctrl$var_floor), p + 2L)
   }
   var_kap <- max(Sigma_full[p + 2L, p + 2L], 0)
+  if (!is.null(ctrl$zeta2_fixed)) var_kap <- 0
   r_hat <- .static_rhs_safe_exp(-mu_c)
   prec <- numeric(p)
   for (j in seq_len(p)) {
@@ -794,8 +796,12 @@
     }
 
     hess <- .static_rhs_hess_active(eta_lam, eta_tau, eta_c2, beta2, ctrl)
-    invK <- .static_rhs_inv_spd_with_jitter(-hess$H, ctrl$var_floor)
-    Sigma_full <- .static_rhs_embed_sigma_full(invK$inv, idx = hess$idx, p = p, var_floor = ctrl$var_floor)
+    free <- seq_len(nrow(hess$H))
+    if (!is.null(ctrl$zeta2_fixed)) free <- free[-length(free)]
+    invK <- .static_rhs_inv_spd_with_jitter(-hess$H[free, free, drop = FALSE], ctrl$var_floor)
+    active_cov <- matrix(0, nrow(hess$H), nrow(hess$H))
+    active_cov[free, free] <- invK$inv
+    Sigma_full <- .static_rhs_embed_sigma_full(active_cov, idx = hess$idx, p = p, var_floor = ctrl$var_floor)
     state$Sigma_full <- Sigma_full
     state$Sigma_diag <- diag(Sigma_full)
   }
@@ -833,6 +839,11 @@
     Sigma_full <- diag(pmax(state$Sigma_diag, ctrl$var_floor), p + 2L)
   }
   Sigma_act <- Sigma_full[act, act, drop = FALSE]
+  if (!is.null(ctrl$zeta2_fixed)) {
+    keep <- seq_len(nrow(Sigma_act) - 1L)
+    Sigma_act <- Sigma_act[keep, keep, drop = FALSE]
+    hess$H <- hess$H[keep, keep, drop = FALSE]
+  }
   trHS <- sum(hess$H * Sigma_act)
   ld <- .static_rhs_inv_spd_with_jitter(Sigma_act, ctrl$var_floor)$logdet
   H_qeta <- 0.5 * (nrow(Sigma_act) * (1 + log(2 * pi)) + ld)

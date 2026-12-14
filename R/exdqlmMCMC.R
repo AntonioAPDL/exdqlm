@@ -306,6 +306,8 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
     }
   I = n.mcmc + n.burn
   mh.proposal <- match.arg(mh.proposal)
+  # A fixed scale must remain in the shape likelihood.
+  if (fix.sigma && mh.proposal == "collapsed_slice") mh.proposal <- "slice"
   mcmc_slice_like <- mh.proposal %in% c("collapsed_slice", "slice")
 
   if (is.null(init.from.vb)) {

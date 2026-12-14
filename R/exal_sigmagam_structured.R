@@ -89,12 +89,24 @@
   if (!is.finite(k) || !is.finite(chi) || chi <= 0 || !is.finite(psi) || psi < 0) {
     return(-Inf)
   }
-  if (psi <= eps) {
+  if (psi == 0) {
     if (k >= 0) return(-Inf)
     return(k * log(chi / 2) + lgamma(-k))
   }
   z <- sqrt(chi * psi)
-  logK <- log(pmax(besselK(z, nu = k, expon.scaled = TRUE), 1e-300)) - z
+  K <- suppressWarnings(besselK(z, nu = k, expon.scaled = TRUE))
+  if (!is.finite(K) || K <= 0) {
+    # Work around large-order overflow by centering the log-scale integrand.
+    curvature <- sqrt(k^2 + chi * psi)
+    mode <- if (k < 0) chi / (curvature - k) else (curvature + k) / psi
+    kernel <- function(w) {
+      d <- w / sqrt(curvature)
+      exp(k*d - chi/(2*mode)*expm1(-d) - psi*mode/2*expm1(d))
+    }
+    mass <- stats::integrate(kernel, -Inf, Inf, rel.tol = 1e-11)$value
+    return(k*log(mode) - curvature + log(mass) - log(curvature)/2)
+  }
+  logK <- log(K) - z
   log(2) + 0.5 * k * (log(chi) - log(psi)) + logK
 }
 
@@ -107,12 +119,14 @@
       !is.finite(psi) || psi < 0 || !is.finite(r)) {
     return(NA_real_)
   }
-  if (psi <= eps) {
+  if (psi == 0) {
     alpha <- -k
     if (alpha <= r) return(NA_real_)
     return(exp(r * log(chi / 2) + lgamma(alpha - r) - lgamma(alpha)))
   }
   z <- sqrt(chi * psi)
+  if (!all(is.finite(suppressWarnings(besselK(z, nu = c(k, k+r), expon.scaled = TRUE)))))
+    return(exp(.exal_gig_log_integral(k+r, chi, psi) - .exal_gig_log_integral(k, chi, psi)))
   log_num <- log(pmax(besselK(z, nu = k + r, expon.scaled = TRUE), 1e-300))
   log_den <- log(pmax(besselK(z, nu = k, expon.scaled = TRUE), 1e-300))
   exp(0.5 * r * (log(chi) - log(psi)) + log_num - log_den)
@@ -125,7 +139,7 @@
   if (!is.finite(k) || !is.finite(chi) || chi <= 0 || !is.finite(psi) || psi < 0) {
     return(NA_real_)
   }
-  if (psi <= eps) {
+  if (psi == 0) {
     alpha <- -k
     if (alpha <= 0) return(NA_real_)
     return(log(chi / 2) - digamma(alpha))
@@ -133,7 +147,10 @@
   z <- sqrt(chi * psi)
   h <- 1e-5
   logK <- function(nu) {
-    log(pmax(besselK(z, nu = nu, expon.scaled = TRUE), 1e-300)) - z
+    val <- suppressWarnings(besselK(z, nu = nu, expon.scaled = TRUE))
+    if (!is.finite(val)) return(.exal_gig_log_integral(nu, chi, psi) -
+                                 log(2) - nu/2 * (log(chi) - log(psi)))
+    log(val) - z
   }
   0.5 * (log(chi) - log(psi)) + (logK(k + h) - logK(k - h)) / (2 * h)
 }
@@ -145,7 +162,7 @@
   if (!is.finite(k) || !is.finite(chi) || chi <= 0 || !is.finite(psi) || psi < 0) {
     return(NA_real_)
   }
-  if (psi <= eps) {
+  if (psi == 0) {
     alpha <- -k
     if (alpha <= 0) return(NA_real_)
     return(psigamma(alpha, deriv = 1L))
@@ -153,7 +170,10 @@
   z <- sqrt(chi * psi)
   h <- 1e-4
   logK <- function(nu) {
-    log(pmax(besselK(z, nu = nu, expon.scaled = TRUE), 1e-300)) - z
+    val <- suppressWarnings(besselK(z, nu = nu, expon.scaled = TRUE))
+    if (!is.finite(val)) return(.exal_gig_log_integral(nu, chi, psi) -
+                                 log(2) - nu/2 * (log(chi) - log(psi)))
+    log(val) - z
   }
   out <- (logK(k + h) - 2 * logK(k) + logK(k - h)) / (h^2)
   if (is.finite(out) && out >= 0) out else NA_real_
@@ -192,8 +212,8 @@
                                                   fallback = NA_real_,
                                                   context = "exal_sigmagam_sigma") {
   terms <- .exal_sigmagam_terms(gamma, stats, p0)
-  if (is.null(terms)) return(fallback)
-  if (terms$psi <= 1e-12) {
+  if (is.null(terms)) stop("Invalid conditional scale after collapsed shape update.")
+  if (terms$psi == 0) {
     if (terms$k >= 0) return(fallback)
     draw <- 1 / stats::rgamma(1L, shape = -terms$k, rate = terms$chi / 2)
   } else {
@@ -201,7 +221,8 @@
       1L, p = terms$k, a = terms$psi, b_vec = terms$chi, context = context
     )[1L, 1L]
   }
-  if (is.finite(draw) && draw > 0) as.numeric(draw)[1L] else fallback
+  if (!is.finite(draw) || draw <= 0) stop("Conditional scale redraw failed after collapse.")
+  as.numeric(draw)[1L]
 }
 
 .exal_sigmagam_structured_update <- function(stats, p0, bounds, PriorSigma,
