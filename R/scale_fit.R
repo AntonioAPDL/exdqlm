@@ -69,20 +69,30 @@
   if(verbose) message(engine," / ",sm$type," scale (",backend,")")
   if(vb || warm) {
     fit <- do.call(.scale_vb,c(args,list(maxit=maxit,tol=tol)))
+    # A stationary objective can still correspond to a single occupied node.
+    support_size <- function(a) min(
+      if (is.null(gfix)) 1/sum(a$weights^2) else Inf,
+      if (link=="affine") 1/sum(a$affine$weights^2) else Inf)
+    spread <- function(a) {
+      v <- c(if (is.null(gfix)) sum(a$weights*(a$grid-a$g)^2),
+             if (link=="affine") a$C[1,1])
+      log(pmax(v, .Machine$double.xmin))/2
+    }
     refinement <- NULL
     if(!is.null(sm$node_tol) && (is.null(gfix) || link=="affine")) {
       # Refit from the same start to distinguish grid drift from extra iterations.
       moments <- function(a) c(a$b,a$V,a$d,a$C,a$s,a$g,unlist(a$xi),a$theta$sm,a$theta$sC)
       repeat {
         prev <- moments(fit)
+        prev_sd <- spread(fit)
         sm$nodes <- min(sm$max_nodes,2*sm$nodes)
         args$sm <- sm
         fit <- do.call(.scale_vb,c(args,list(maxit=maxit,tol=tol)))
-        err <- max(abs(moments(fit)-prev)/(1+abs(prev)))
-        refinement <- rbind(refinement,data.frame(nodes=sm$nodes,error=err,iter=fit$iter))
-        if(err <= sm$node_tol || sm$nodes>=sm$max_nodes) break
+        err <- max(abs(moments(fit)-prev)/(1+abs(prev)),abs(spread(fit)-prev_sd))
+        refinement <- rbind(refinement,data.frame(nodes=sm$nodes,error=err,iter=fit$iter,node_ess=support_size(fit)))
+        if((err <= sm$node_tol && support_size(fit)>=2) || sm$nodes>=sm$max_nodes) break
       }
-      if(err>sm$node_tol) fit$converged <- FALSE
+      if(err>sm$node_tol || support_size(fit)<2) fit$converged <- FALSE
     }
     if(!vb) {
       args$init <- utils::modifyList(list(beta=fit$b,delta=fit$d,sigma=fit$s,gamma=fit$g),
@@ -105,6 +115,10 @@
                             objective=if((pr$type=="rhs" && !identical(pr$controls$rhs_vb,"gaussian")) || (!is.null(dyn) && is.null(dyn$Q)))
                               "proxy" else "quadrature", nodes=sm$nodes)
     out$diagnostics$refinement <- refinement
+    out$diagnostics$grid_warning <- support_size(fit)<2 ||
+      (!is.null(refinement) && err>sm$node_tol)
+    if(verbose && out$diagnostics$grid_warning)
+      message("Under-resolved quadrature. Increase nodes or enable node_tol with larger max_nodes.")
     out$diagnostics$scale_stalled <- fit$scale_stalled
     out$diagnostics$shape_node_ess <- if(is.null(gfix)) 1/sum(fit$weights^2) else NA_real_
     out$diagnostics$affine_node_ess <- if(link=="affine") 1/sum(fit$affine$weights^2) else NA_real_

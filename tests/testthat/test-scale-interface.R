@@ -67,3 +67,15 @@ test_that("prediction and scale summaries use aligned posterior indices", {
   expect_equal(nrow(exal_scale_summary(f,cbind(x=.1))$relative),1)
   expect_error(predict(f,future_scales=3),"Unknown")
 })
+
+test_that("a coarse but stationary tail grid is flagged", {
+  set.seed(747)
+  x <- seq(-1,1,length.out=1000)
+  a <- .scale_abc(.8,.05)
+  r <- 1+.4*x
+  y <- 1+2*x+.25*r*(rexp(1000,a$p)-rexp(1000,1-a$p)+a$H*abs(rnorm(1000)))
+  f <- exalStaticLDVB(y,cbind(1,x),.05,fixed_sigma=.25,
+    scale_model=exal_scale("known",offset=r,nodes=48),
+    b0=c(1,2),V0=diag(2),n.samp=2,verbose=FALSE)
+  expect_true(f$diagnostics$grid_warning)
+})

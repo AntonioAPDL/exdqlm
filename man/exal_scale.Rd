@@ -36,9 +36,13 @@ exal_scale(
 \item{extrapolate}{Permit log predictors outside the training range.}
 
 \item{node_tol}{Optional positive tolerance for successive fits at doubled
-quadrature resolutions. NULL uses a fixed grid.}
+quadrature resolutions. Checks changes in fitted moments and the log
+standard deviations of the shape and affine factors. NULL uses a fixed
+grid. Inspect diagnostics$grid_warning even after numerical convergence.
+Fewer than two effective nodes trigger a warning flag. Passing this
+heuristic alone cannot certify integration accuracy.}
 
-\item{max_nodes}{Upper bound per branch for adaptive quadrature. When set,
+\item{max_nodes}{Upper bound per branch. With adaptation enabled,
 the fit must pass the refinement check to be marked converged.}
 }
 \value{
