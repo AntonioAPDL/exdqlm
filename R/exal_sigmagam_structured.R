@@ -233,10 +233,7 @@
   if (!is.null(fixed_sigma)) {
     log_eta <- function(e) {
       g <- .exal_gamma_from_eta(e, L, U, eps = logit_eps)
-      t <- .exal_sigmagam_terms(g, stats, p0)
-      if (is.null(t)) stop("Invalid conditional shape kernel")
-      log_prior_gamma(g) - stats$n * log(t$B) / 2 + t$cross -
-        t$chi / (2 * fixed_sigma) - t$psi * fixed_sigma / 2 +
+      .exal_joint_log_kernel(fixed_sigma, g, stats, p0, log_prior_gamma(g)) +
         .exal_log_gamma_jacobian_eta(e, L, U, eps = logit_eps)
     }
   } else log_eta <- function(e) .exal_sigmagam_collapsed_log_eta(
@@ -337,8 +334,9 @@
     Esigma <- mapply(.exal_gig_moment, k, chi, psi, MoreArgs = list(r = 1))
     Einvsigma <- mapply(.exal_gig_moment, k, chi, psi, MoreArgs = list(r = -1))
     Esigma2 <- mapply(.exal_gig_moment, k, chi, psi, MoreArgs = list(r = 2))
-    Elogsigma <- mapply(.exal_gig_elog, k, chi, psi)
-    Vlogsigma <- mapply(.exal_gig_varlog, k, chi, psi)
+    log_mom <- .exal_grid_logmom(k, chi, psi)
+    Elogsigma <- log_mom$mean
+    Vlogsigma <- log_mom$variance
     Hsigma <- mapply(.exal_gig_entropy_one, k, chi, psi, Einvsigma, Esigma, Elogsigma)
   } else {
     Esigma <- rep(fixed_sigma, length(k))
@@ -509,4 +507,49 @@
   mass <- moment(0)
   m <- moment(1)/mass
   if (variance) (moment(2)/mass-m^2)/h else center+m/sqrt(h)
+}
+
+# Joint log density with respect to d sigma d gamma, up to constants.
+.exal_joint_log_kernel <- function(sigma, gamma, stats, p0, lp) {
+  t <- .exal_sigmagam_terms(gamma, stats, p0)
+  if (is.null(t) || !is.finite(sigma) || sigma <= 0)
+    stop("Invalid scale or shape kernel")
+  lp - stats$n * log(t$B) / 2 + t$cross +
+    (t$k - 1) * log(sigma) - t$chi / (2 * sigma) - t$psi * sigma / 2
+}
+
+# Batch centered integration for the negative orders in the structured update.
+# In curvature units the log kernel is concave with a unique maximum at 0.
+# Bound each omitted second-moment tail by the integral of the exponential
+# tangent envelope. Check mesh refinement and fall back to full integration.
+.exal_grid_logmom <- function(k, chi, psi) {
+  z <- sqrt(chi) * sqrt(psi)
+  h <- sqrt(k^2 + z^2)
+  a <- (h - k) / 2
+  b <- z / (h - k) * z / 2
+  center <- log(chi) - log(h - k)
+  kernel <- function(d) -a * (expm1(-d) + d) - b * (expm1(d) - d)
+  tail_bound <- function(w) {
+    d <- w / sqrt(h)
+    rate <- abs(a * expm1(-d) - b * expm1(d)) / sqrt(h)
+    exp(kernel(d)) * (w^2 + 2 * abs(w)/rate + 2/rate^2) / rate
+  }
+  half <- 16
+  while (any(tail_bound(half) + tail_bound(-half) > 1e-13)) half <- half * 2
+  mesh <- function(step) {
+    w <- seq(-half, half, by = step)
+    f <- exp(kernel(outer(1 / sqrt(h), w)))
+    mass <- rowSums(f)
+    mu <- drop(f %*% w) / mass
+    cbind(mu, drop(f %*% (w*w)) / mass - mu^2)
+  }
+  coarse <- mesh(0.25)
+  fine <- mesh(0.125)
+  m <- center + fine[, 1] / sqrt(h)
+  v <- fine[, 2] / h
+  for (i in which(rowSums(abs(coarse - fine)) > 1e-11)) {
+    m[i] <- .exal_gig_elog(k[i], chi[i], psi[i])
+    v[i] <- .exal_gig_varlog(k[i], chi[i], psi[i])
+  }
+  list(mean = m, variance = v)
 }

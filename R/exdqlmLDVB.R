@@ -515,36 +515,18 @@ exdqlmLDVB <- function(y, p0, model, df, dim.df,
     u.chi    <- invb.inv.sigma*(y^2 - 2*y*exps + exps2) - 2*c.invb.absgam*sts*(y - exps) +
                 c2.invb.absgam2.sigma*sts2
 
-    # numeric floors
-    eps  <- getOption("exdqlm.safe_eps", 1e-8)
-    u.psi[u.psi <= eps | !is.finite(u.psi)] <- eps
-    u.chi[u.chi <= eps | !is.finite(u.chi)] <- eps
-
-    z <- sqrt(u.chi * u.psi)
-
-    # CLOSED-FORM moments for \lambda = 1/2  (robust, no besselRatio):
-    E.uts     <- sqrt(u.chi / u.psi) + 1 / u.psi
+    if (any(!is.finite(c(u.psi, u.chi))) || any(u.psi <= 0) || any(u.chi <= 0))
+      stop("Nonpositive or nonfinite local GIG parameter")
+    z <- sqrt(u.chi) * sqrt(u.psi)
+    E.uts <- sqrt(u.chi / u.psi) + 1 / u.psi
     E.inv.uts <- sqrt(u.psi / u.chi)
-
-    # E[log U] and entropy (keep your ELBO bits; guard Bessel calls)
-    Klam   <- besselK(z, u.lambda)
-    Klam_p <- besselK(z, u.lambda + 1e-4)
-    Klam_m <- besselK(z, u.lambda - 1e-4)
-    Klam[!is.finite(Klam)]     <- besselK(pmax(z, 1e-6), u.lambda)
-    Klam_p[!is.finite(Klam_p)] <- besselK(pmax(z, 1e-6), u.lambda + 1e-4)
-    Klam_m[!is.finite(Klam_m)] <- besselK(pmax(z, 1e-6), u.lambda - 1e-4)
-
-    Eu_eps  <- (Klam_p / Klam) * (sqrt(u.chi / u.psi))^(1e-4)
-    Eu_meps <- (Klam_m / Klam) * (sqrt(u.chi / u.psi))^(-1e-4)
-    Elogu   <- (log(Eu_eps) - log(Eu_meps)) / (2e-4)
-
-    # Entropy of GIG
-    # H = - E[ log q(U) ] with q(U) \propto u^{\lambda-1} exp(-(\psi u + \chi/u)/2)
-    # using E[U], E[1/U], E[log U] above
-    H_t <- - (u.lambda/2) * log(u.psi / u.chi) +
-            log(2 * Klam) - (u.lambda - 1) * Elogu +
-            0.5 * (u.psi * E.uts + u.chi * E.inv.uts)
-    H_u <- sum(H_t)
+    # Exponential scaling cancels in the first order derivative. The
+    # half-order normalizer cancels the z term in the entropy exactly.
+    h <- 1e-4
+    Elogu <- (log(u.chi) - log(u.psi)) / 2 +
+      (log(besselK(z, u.lambda + h, expon.scaled = TRUE)) -
+       log(besselK(z, u.lambda - h, expon.scaled = TRUE))) / (2 * h)
+    H_u <- sum((log(2*pi) - log(u.psi) + 1 + Elogu) / 2)
 
     list(uts.lambda = u.lambda, uts.psi = u.psi, uts.chi = u.chi,
         E.uts = E.uts, E.inv.uts = E.inv.uts,

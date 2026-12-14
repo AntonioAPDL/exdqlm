@@ -154,10 +154,6 @@ exdqlmISVB <- function(y, p0, model, df, dim.df,
     stop("PriorSigma requires positive finite shape and rate")
   # gamma ~ truncated student t on L,U
   PriorGamma <- .normalize_gamma_prior_trunc_t(PriorGamma)
-  PriorGammaDens <- function(gamma) {
-    .gamma_prior_density_trunc_t(gamma, bounds = c(L, U), PriorGamma = PriorGamma, log = FALSE)
-  }
-
   ### state-space model
   ## prior, theta ~ N(m0,C0)
   m0 = model$m0
@@ -250,22 +246,10 @@ exdqlmISVB <- function(y, p0, model, df, dim.df,
     s.sig  <- sqrt(s.sig2)
     s.mu   <- s.sig2 * (c.invb.absgam * (y - exps) * inv.uts - c.a.invb.absgam)
 
-    # moments
-    E.sts  <- truncnorm::etruncnorm(a = rep(0, TT), b = rep(Inf, TT), mean = s.mu, sd = s.sig)
-    V.sts  <- truncnorm::vtruncnorm(a = rep(0, TT), b = rep(Inf, TT), mean = s.mu, sd = s.sig)
-    E.sts2 <- s.mu^2 + s.sig2 + s.mu * s.sig *
-      exp(stats::dnorm(-s.mu / s.sig, log = TRUE) - stats::pnorm(s.mu / s.sig, log.p = TRUE))
-
-    # entropy of half-line truncated normal:
-    # H = log \sigma + log \Phi(\mu/\sigma) + 0.5*(1 + \alpha \zeta) + 0.5*log(2\pi),
-    # where \alpha = -\mu/\sigma, \zeta = \Phi(\alpha) / (1-\Phi(\alpha)) = \Phi(-\mu/\sigma)/\Phi(\mu/\sigma)
-    alpha    <- -s.mu / s.sig
-    logtail  <- stats::pnorm(alpha, lower.tail = FALSE, log.p = TRUE)   # log(1 - \Phi(\alpha)) = log \Phi(\mu/\sigma)
-    logphi   <- stats::dnorm(alpha, log = TRUE)
-    zeta     <- exp(logphi - logtail)                                   # \Phi(\alpha)/(1-\Phi(\alpha))
-    # H = log \sigma + log \Phi(\mu/\sigma) + 0.5*log(2\pi) + 0.5 + 0.5*(\alpha \zeta - \zeta^2)
-    H_sts_t <- log(s.sig) + logtail + 0.5*log(2*pi) + 0.5 + 0.5 * (alpha * zeta - zeta^2)
-    H_sts    <- sum(H_sts_t)
+    moms <- .exdqlm_pos_truncnorm_moments(s.mu, s.sig2)
+    E.sts <- moms$mean
+    E.sts2 <- moms$second
+    H_sts <- .exdqlm_pos_truncnorm_entropy(s.mu, s.sig2, moments = moms)
 
     list(sts.sig2 = s.sig2, sts.mu = s.mu,
         E.sts = E.sts, E.sts2 = E.sts2,
@@ -280,36 +264,18 @@ exdqlmISVB <- function(y, p0, model, df, dim.df,
     u.chi    <- invb.inv.sigma*(y^2 - 2*y*exps + exps2) - 2*c.invb.absgam*sts*(y - exps) +
                 c2.invb.absgam2.sigma*sts2
 
-    # numeric floors
-    eps  <- getOption("exdqlm.safe_eps", 1e-8)
-    u.psi[u.psi <= eps | !is.finite(u.psi)] <- eps
-    u.chi[u.chi <= eps | !is.finite(u.chi)] <- eps
-
-    z <- sqrt(u.chi * u.psi)
-
-    # CLOSED-FORM moments for \lambda = 1/2  (robust, no besselRatio):
-    E.uts     <- sqrt(u.chi / u.psi) + 1 / u.psi
+    if (any(!is.finite(c(u.psi, u.chi))) || any(u.psi <= 0) || any(u.chi <= 0))
+      stop("Nonpositive or nonfinite local GIG parameter")
+    z <- sqrt(u.chi) * sqrt(u.psi)
+    E.uts <- sqrt(u.chi / u.psi) + 1 / u.psi
     E.inv.uts <- sqrt(u.psi / u.chi)
-
-    # E[log U] and entropy (keep your ELBO bits; guard Bessel calls)
-    Klam   <- besselK(z, u.lambda)
-    Klam_p <- besselK(z, u.lambda + 1e-4)
-    Klam_m <- besselK(z, u.lambda - 1e-4)
-    Klam[!is.finite(Klam)]     <- besselK(pmax(z, 1e-6), u.lambda)
-    Klam_p[!is.finite(Klam_p)] <- besselK(pmax(z, 1e-6), u.lambda + 1e-4)
-    Klam_m[!is.finite(Klam_m)] <- besselK(pmax(z, 1e-6), u.lambda - 1e-4)
-
-    Eu_eps  <- (Klam_p / Klam) * (sqrt(u.chi / u.psi))^(1e-4)
-    Eu_meps <- (Klam_m / Klam) * (sqrt(u.chi / u.psi))^(-1e-4)
-    Elogu   <- (log(Eu_eps) - log(Eu_meps)) / (2e-4)
-
-    # Entropy of GIG
-    # H = - E[ log q(U) ] with q(U) \propto u^{\lambda-1} exp(-(\psi u + \chi/u)/2)
-    # using E[U], E[1/U], E[log U] above
-    H_t <- - (u.lambda/2) * log(u.psi / u.chi) +
-            log(2 * Klam) - (u.lambda - 1) * Elogu +
-            0.5 * (u.psi * E.uts + u.chi * E.inv.uts)
-    H_u <- sum(H_t)
+    # Exponential scaling cancels in the first order derivative. The
+    # half-order normalizer cancels the z term in the entropy exactly.
+    h <- 1e-4
+    Elogu <- (log(u.chi) - log(u.psi)) / 2 +
+      (log(besselK(z, u.lambda + h, expon.scaled = TRUE)) -
+       log(besselK(z, u.lambda - h, expon.scaled = TRUE))) / (2 * h)
+    H_u <- sum((log(2*pi) - log(u.psi) + 1 + Elogu) / 2)
 
     list(uts.lambda = u.lambda, uts.psi = u.psi, uts.chi = u.chi,
         E.uts = E.uts, E.inv.uts = E.inv.uts,
@@ -380,10 +346,10 @@ exdqlmISVB <- function(y, p0, model, df, dim.df,
 
     # proposal r(gamma), r(sigma)
     rr_gamma <- function(n) crch::rtt(n, location = gam.mu, scale = sqrt(gam.sig2),
-                                      df = 1, left = L + 1e-3, right = U - 1e-3)
+                                      df = 1, left = L, right = U)
     dr_gamma <- function(gam, log.ind = FALSE)
       crch::dtt(gam, location = gam.mu, scale = sqrt(gam.sig2),
-                df = 1, left = L + 1e-3, right = U - 1e-3, log = log.ind)
+                df = 1, left = L, right = U, log = log.ind)
 
     rr_sigma <- function(n) crch::rtt(n, location = m_sig, scale = sqrt(v_sig),
                                       df = 1, left = 0, right = Inf)
@@ -391,37 +357,20 @@ exdqlmISVB <- function(y, p0, model, df, dim.df,
       crch::dtt(sig, location = m_sig, scale = sqrt(v_sig),
                 df = 1, left = 0, right = Inf, log = log.ind)
 
-    # unnormalized target \tilde q(\gamma,\sigma) = prior(\gamma,\sigma) * "variational likelihood"
-    dq <- function(sig, gam, log.ind = FALSE) {
-      a <- A.fn(p0, gam); b <- B.fn(p0, gam); c <- C.fn(p0, gam)
-      if (!log.ind) {
-        q.prior <- PriorGammaDens(gam) * (sig^(-PriorSigma$a_sig - 1)) * exp(-PriorSigma$b_sig / sig)
-        q.lik   <- (sig^(-1.5 * TT)) * exp(-sum(uts) / sig) *
-          exp(-0.5 * sum(inv.uts * (y^2 - 2*y*exps + exps2) / sig
-                        + (exps - y) * 2 * (inv.uts * c * abs(gam) * sts + a / sig)
-                        + sig * inv.uts * (c^2) * (abs(gam)^2) * sts2
-                        + 2 * c * abs(gam) * sts * a
-                        + (uts * a^2) / sig) / b)
-        return(q.prior * q.lik)
-      } else {
-        log.q.prior <- log(PriorGammaDens(gam)) - (PriorSigma$a_sig + 1) * log(sig) - PriorSigma$b_sig / sig
-        log.q.lik   <- -(1.5 * TT) * log(sig) - sum(uts) / sig -
-          0.5 * sum(inv.uts * (y^2 - 2*y*exps + exps2) / sig
-                    + (exps - y) * 2 * (inv.uts * c * abs(gam) * sts + a / sig)
-                    + sig * inv.uts * (c^2) * (abs(gam)^2) * sts2
-                    + 2 * c * abs(gam) * sts * a
-                    + (uts * a^2) / sig) / b
-        return(log.q.prior + log.q.lik)
-      }
+    # Include the Gaussian normalization, which varies with shape.
+    ss <- .exal_sigmagam_stats_from_vectors(y - exps, inv.uts, uts, sts, sts2,
+      exps2 - exps^2, PriorSigma$a_sig, PriorSigma$b_sig)
+    dq <- function(sig, gam) {
+      lp <- .gamma_log_prior_trunc_t(gam, c(L, U), PriorGamma)
+      .exal_joint_log_kernel(sig, gam, ss, p0, lp)
     }
 
-    # draw proposals (unchanged)
     sigma.samples <- if (!fix.sigma) rr_sigma(n.IS) else rep(sig.init, n.IS)
     gamma.samples <- if (!fix.gamma) rr_gamma(n.IS) else rep(gam.init, n.IS)
 
     # log \tilde q evaluated PER SAMPLE (scalar calls)
     log_qtilde <- vapply(seq_len(n.IS), function(i) {
-      dq(sigma.samples[i], gamma.samples[i], log.ind = TRUE)
+      dq(sigma.samples[i], gamma.samples[i])
     }, numeric(1))
 
     # proposal log-densities (still vectorized)
@@ -431,6 +380,7 @@ exdqlmISVB <- function(y, p0, model, df, dim.df,
 
     # importance weights
     log_w   <- log_qtilde - log_r
+    if (any(!is.finite(log_w))) stop("Invalid ISVB log weights")
     m       <- max(log_w)
     logsumw <- m + log(sum(exp(log_w - m)))
     weights <- exp(log_w - logsumw)
