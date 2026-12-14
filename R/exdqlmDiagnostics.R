@@ -107,6 +107,10 @@ exdqlmDiagnostics <- function(m1,m2=NULL,plot=FALSE,cols=c("red","blue"),ref=NUL
   crps_weights <- .exdqlm_validate_crps_weights(crps_weights, length(crps_probs))
 
   # check inputs
+  for (fit in list(m1,m2)) {
+    if (!is.null(fit$observation_scale) && anyNA(fit$y))
+      stop("For incomplete trajectories use exal_rolling and exal_score on available outcomes")
+  }
   y = m1$y
   TT = length(y)
   if(!is.exdqlmFit(m1)){

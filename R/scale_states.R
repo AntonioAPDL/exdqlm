@@ -132,7 +132,15 @@
     for(i in seq_len(n)) path[,,i] <- .scale_path(theta)
   } else {
     path <- fit$path
-    out$samp.vts <- out$samp.v; out$samp.sts <- out$samp.s
+    expand_obs <- function(z) {
+      if(is.null(z)) return(NULL)
+      a <- matrix(NA_real_,n,N)
+      a[,dyn$obs] <- as.matrix(z)
+      coda::as.mcmc(a)
+    }
+    out$samp.vts <- expand_obs(out$samp.v)
+    out$samp.sts <- expand_obs(out$samp.s)
+    out$diagnostics$error_summary <- "mean conditional standardized errors, retrospective"
     # Terminal filtering and smoothing coincide. Use empirical terminal moments.
     term <- matrix(path[,N,],p,n)
     theta$fm[,N] <- rowMeans(term)
@@ -141,6 +149,7 @@
     if(n>1) for(i in seq_len(N)) theta$sC[,,i] <- stats::cov(t(matrix(path[,i,],p,n)))
   }
   out$theta.out <- theta[c("sm","sC","fm","fC","standard.forecast.errors")]
+  # Compatibility key. See diagnostics$error_summary for the statistic.
   out$map.standard.forecast.errors <- theta$standard.forecast.errors
   out$samp.theta <- path
   pred <- matrix(0,N,n)

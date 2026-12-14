@@ -50,3 +50,16 @@ test_that("forecast inflation and transferred scale are explicit", {
   expect_equal(v$observation_scale$type,"log")
   expect_equal(b$observation_scale$type,"log")
 })
+
+test_that("deterministic level reduces to a static intercept", {
+  set.seed(907)
+  y <- rnorm(20)
+  s <- exal_scale("known",offset=seq(.5,1.5,length.out=20))
+  a <- exdqlmLDVB(y,.3,polytrendMod(1,0,1),1,n.samp=6,evolution=matrix(0),
+        scale_model=s,dqlm.ind=TRUE,verbose=FALSE,tol=1e-7)
+  b <- exalStaticLDVB(y,matrix(1,20),.3,V0=matrix(1),a_sigma=2.1,b_sigma=1.1,
+        n.samp=6,scale_model=s,dqlm.ind=TRUE,verbose=FALSE,tol=1e-7)
+  expect_equal(as.numeric(a$theta.out$sm),rep(b$qbeta$m,20),tolerance=1e-5)
+  expect_equal(as.numeric(a$theta.out$sC),rep(b$qbeta$V,20),tolerance=1e-5)
+  expect_output(print(a),"fixed_covariance")
+})

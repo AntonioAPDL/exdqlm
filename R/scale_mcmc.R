@@ -64,9 +64,29 @@
       j <- (i-burn)%/%thin
       out[j,] <- c(b,d,g,s)
       if(!marginal) {Vdraw[j,] <- v; Hdraw[j,] <- h}
-      if(!is.null(dyn)) path[,,j] <- theta$path
+      if(!is.null(dyn)) {
+        path[,,j] <- theta$path
+        # Combine within-conditional and between-conditional variances.
+        if(j==1) {
+          fm <- theta$fm
+          fC <- theta$fC
+          errors <- theta$standard.forecast.errors
+        } else {
+          diff_m <- theta$fm-fm
+          fm <- fm+diff_m/j
+          fC <- fC+(theta$fC-fC)/j
+          for(ti in seq_len(ncol(fm)))
+            fC[,,ti] <- fC[,,ti]+((j-1)/j^2)*tcrossprod(diff_m[,ti])
+          errors <- errors+(theta$standard.forecast.errors-errors)/j
+        }
+      }
       if(!is.null(shrink)) shrink[j,] <- c(state$lambda,state$tau,state$c2)
     }
+  }
+  if(!is.null(dyn)) {
+    theta$fm <- fm
+    theta$fC <- fC
+    theta$standard.forecast.errors <- errors
   }
   list(draws=out,theta=theta,path=path,v=Vdraw,h=Hdraw,shrink=shrink,state=state,
        kernel=if(marginal) "marginal_slice" else if(!is.null(gfix)) "fixed_shape" else

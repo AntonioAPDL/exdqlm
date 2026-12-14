@@ -92,7 +92,9 @@ exal_quantile <- function(fit,newdata=NULL,future_scale=NULL,
 }
 
 .scale_groups <- function(x) {
-  interaction(x$series,x$method_id,x$horizon,x$level,drop=TRUE,lex.order=TRUE)
+  # Length-prefix strings so embedded separators cannot merge two cells.
+  encode <- function(z) paste0(nchar(as.character(z)),"#",z)
+  factor(paste(encode(x$series),encode(x$method_id),x$horizon,sprintf("%.17g",x$level)))
 }
 
 .scale_shifts <- function(x,w,method) {
@@ -131,6 +133,10 @@ exal_calibrate <- function(object,method=c("raw","global","standardized","risk",
     if(!split && ((!is.null(object$y) && !identical(as.numeric(y),as.numeric(object$y))) ||
        (!is.null(object$X) && !isTRUE(all.equal(d$X,object$X,check.attributes=FALSE)))))
       stop("Calibration differs from training data. Use split = TRUE")
+    if(!split && !is.null(scale_data)) {
+      trained <- .scale_static_inputs(object)
+      if(!isTRUE(all.equal(d$Z,trained$Z))) stop("Scale differs from training. Use split = TRUE")
+    }
     w <- if(split || is.null(object$case_weights)) rep(1,length(y)) else object$case_weights
     if(length(y)!=length(d$m)) stop("Calibration length mismatch")
     shift <- .scale_correction(as.numeric(y)-d$m,d$r,w,object$p0,method)
@@ -168,7 +174,9 @@ predict.exalCalibration <- function(object,newdata=NULL,future_scale=NULL,monoto
   }
   corrected <- raw+shift
   if(monotone && object$target=="forecast") {
-    for(j in split(seq_along(raw),interaction(x$series,x$method_id,x$origin,x$horizon,drop=TRUE))) {
+    group <- x
+    group$level <- group$origin
+    for(j in split(seq_along(raw),.scale_groups(group))) {
       k <- j[order(x$level[j])]
       if(anyDuplicated(x$level[k])) stop("Duplicate forecast level")
       if(length(k)>1) corrected[k] <- stats::isoreg(x$level[k],corrected[k])$yf
@@ -224,4 +232,29 @@ exal_rolling <- function(y,origins,horizons,issue,level,reporting_lag=0L) {
 #' @export
 summary.exalCalibration <- function(object,...) {
   object[intersect(c("target","method","shift","count","tail_ess","as_of","split"), names(object))]
+}
+
+#' Evaluate issued forecasts after a frozen calibration
+#'
+#' @param object Forecast calibration from [exal_calibrate()].
+#' @param records Issued evaluation records, with the same schema.
+#' @param as_of Last available outcome index for evaluation.
+#' @param monotone Apply isotonic projection before evaluating the corrected values.
+#' @return One row per eligible forecast with paired losses and hit indicators.
+#'   Aggregate on the same keys across methods. Rows can be dependent.
+#' @export
+exal_score <- function(object,records,as_of,monotone=FALSE) {
+  if(!inherits(object,"exalCalibration") || object$target!="forecast")
+    stop("Expected a forecast calibration")
+  # Project the full issued set before filtering unavailable outcomes.
+  pred <- predict.exalCalibration(object,records,monotone=monotone)
+  records$corrected <- pred$corrected
+  x <- .scale_record(records,as_of)
+  e <- x$y-x$raw_q
+  d <- x$y-x$corrected
+  x$raw_loss <- e*(x$level-(e<0))
+  x$corrected_loss <- d*(x$level-(d<0))
+  x$raw_hit <- e<=0
+  x$corrected_hit <- d<=0
+  x
 }

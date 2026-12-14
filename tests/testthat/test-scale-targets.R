@@ -50,3 +50,29 @@ test_that("both likelihoods and three priors retain aligned draws", {
     expect_true(all(abs(b$observation_scale$draws)<.6))
   }
 })
+
+test_that("known scales agree with transformed constant-scale AL", {
+  set.seed(712)
+  x <- seq(-1,1,length.out=20); r <- exp(.4*x)
+  y <- x+r*rnorm(20); X <- cbind(1,x)
+  f <- function(X,y,s) exalStaticLDVB(y,X,.3,al.ind=TRUE,scale_model=s,
+     tol=1e-8,n.samp=6,verbose=FALSE)
+  a <- f(X,y,exal_scale("known",offset=r))
+  b <- f(X/r,y/r,exal_scale())
+  expect_equal(a$qbeta,b$qbeta,tolerance=1e-5)
+  expect_equal(a$qsiggam$sigma_mean,b$qsiggam$sigma_mean,tolerance=1e-5)
+  expect_error(exal_calibrate(a,"risk",scale_data=r+1),"split")
+  expect_error(exalStaticLDVB(y,X,.3,scale_model=exal_scale(),gamma_bounds=c(-20,20)),
+               "support")
+})
+
+test_that("scale-aware conditional and collapsed kernels are distinguished", {
+  set.seed(103)
+  y <- rnorm(12); X <- matrix(1,12)
+  a <- exalStaticMCMC(y,X,.4,fixed_sigma=.75,n.mcmc=6,n.burn=2,verbose=FALSE)
+  b <- exalStaticMCMC(y,X,.4,scale_model=exal_scale(),n.mcmc=6,n.burn=2,verbose=FALSE)
+  expect_identical(a$diagnostics$kernel,"slice")
+  expect_true(all(a$samp.sigma==.75))
+  expect_identical(b$diagnostics$kernel,"collapsed_slice")
+  expect_output(print(a),"Relative scale")
+})

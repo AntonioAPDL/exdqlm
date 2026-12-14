@@ -15,11 +15,29 @@
      length(ig)!=2 || any(!is.finite(ig)) || min(ig)<=0 ||
      length(bd)!=2 || any(!is.finite(bd)) || bd[1]>=0 || bd[2]<=0 ||
      length(tol)!=1 || !is.finite(tol) || tol<=0) stop("Invalid observations, prior, bounds or tolerance")
+  # Legacy endpoints use uniroot's default tolerance. Refine only for the
+  # opt-in engines so that quadrature nodes and slice proposals stay legal.
+  left <- stats::uniroot(function(g) log_g(g)-log1p(-tau),c(-1000,0),tol=1e-11)$root
+  right <- stats::uniroot(function(g) log_g(g)-log(tau),c(0,1000),tol=1e-11)$root
+  if(bd[1]<left-1.3e-4 || bd[2]>right+1.3e-4)
+    stop("Shape bounds exceed exAL support")
+  bd <- c(max(left,bd[1]),min(right,bd[2]))
   if(!is.null(gfix) && (length(gfix)!=1 || !is.finite(gfix) || gfix<=bd[1] || gfix>=bd[2]))
     stop("Fixed gamma outside support")
   if(!is.null(sfix)) { .scale_positive(sfix); if(length(sfix)!=1) stop("Expected one baseline scale") }
   if(is.null(lp)) lp <- .scale_lp(bd,NULL)
   sm <- .scale_setup(sm,length(y))
+  if(!is.null(init)) {
+    if(!is.list(init) || any(!names(init)%in%c("beta","delta","gamma","sigma")) ||
+       (length(init)>0 && is.null(names(init))) || any(!is.finite(unlist(init))) ||
+       (!is.null(init$beta) && length(init$beta)!=ncol(X)) ||
+       (!is.null(init$delta) && (is.null(sm$Z) || length(init$delta)!=ncol(sm$Z))) ||
+       (!is.null(init$delta) && sm$type=="affine" &&
+        (init$delta<sm$bounds[1] || init$delta>sm$bounds[2])))
+      stop("Invalid scale-engine initialization")
+    if(engine=="LDVB" && (!is.null(init$gamma) || !is.null(init$sigma)))
+      stop("Initialize the structured factor through beta and delta only")
+  }
   if(is.null(W)) W <- rep(1,length(y))
   if(!is.numeric(W) || length(W)!=length(y) || any(!is.finite(W)) || min(W)<0 ||
      !any(W>0)) stop("Invalid case weights")
@@ -57,7 +75,7 @@
     out$iter <- fit$iter; out$converged <- fit$converged
     out$misc <- list(elbo=fit$bound,p0=tau,p=p,n=length(y),bounds=bd)
     out$qsiggam <- list(gamma_mean=fit$g,sigma_mean=fit$s,xi=fit$xi,
-                         factorization=if(al)"IG" else "structured_qgamma_qsigma_given_gamma",
+                         factorization=if(!is.null(sfix)) "fixed_sigma" else if(al)"IG" else "structured_qgamma_qsigma_given_gamma",
                          structured=list(grid=data.frame(gamma=fit$grid,weight=fit$weights,
                            k=fit$k,chi=fit$chi,psi=fit$psi)))
     out$diagnostics <- list(elbo=fit$bound,change=fit$change,

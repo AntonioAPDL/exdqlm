@@ -26,6 +26,9 @@
 .scale_refit <- function(fit,w,refit) {
   if(!is.null(refit)) {
     b <- refit(w)
+    if(length(b$y)!=length(w) || !isTRUE(all.equal(as.numeric(b$y),as.numeric(fit$y))) ||
+       !isTRUE(all.equal(as.numeric(b$case_weights),as.numeric(w))))
+      stop("Refit must retain response order and apply the supplied masses")
     if(!inherits(b,class(fit)[1]) || !isTRUE(all.equal(fit$p0,b$p0)) ||
        !identical(fit$dqlm.ind,b$dqlm.ind) || !identical(fit$beta_prior$type,b$beta_prior$type))
       stop("Refit changed the engine, prior or level")
@@ -68,6 +71,7 @@ exal_uncertainty <- function(object,B=399L,newdata=NULL,future_scale=NULL,
   on.exit(restore())
   if(!inherits(object,"exalCalibration")) object <- exal_calibrate(object)
   calendar <- object$target=="forecast"
+  block_ess <- NULL
   shifts <- matrix(NA_real_,B,length(object$shift))
   split_w <- NULL
   if(calendar) {
@@ -81,6 +85,10 @@ exal_uncertainty <- function(object,B=399L,newdata=NULL,future_scale=NULL,
       stop("Need at least two occupied blocks per cell")
     weights <- .scale_random_mass(B,max(j))[,j,drop=FALSE]
     weights <- nrow(x)*weights/rowSums(weights)
+    block_ess <- vapply(split(seq_len(nrow(x)),.scale_groups(x)),function(k) {
+      mass <- rowsum(t(weights[,k,drop=FALSE]),j[k])
+      colSums(mass)^2/colSums(mass^2)
+    },numeric(B))
     point <- if(is.null(newdata)) as.numeric(object$shift) else
       predict.exalCalibration(object,newdata,monotone=monotone)$corrected
     target <- if(is.null(newdata)) "shift coefficients conditional on forecast records" else
@@ -128,7 +136,7 @@ exal_uncertainty <- function(object,B=399L,newdata=NULL,future_scale=NULL,
                  summary=.scale_interval(draws,point,level,interval),draws=draws,
                  shifts=shifts,weights=weights,split_weights=split_w,seed=seed,
                  block_length=block_length,groups=if(calendar) colnames(object$shift),
-                 blocks=if(calendar) block,successful=B,attempted=B),
+                 blocks=if(calendar) block,block_ess=block_ess,successful=B,attempted=B),
             class="exalUncertainty")
 }
 

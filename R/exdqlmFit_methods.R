@@ -83,6 +83,8 @@
 }
 
 .exdqlm_fit_print <- function(x) {
+  if (!is.null(x$observation_scale))
+    cat("Relative scale", x$observation_scale$type, "| R backend", x$diagnostics$evolution, "\n")
   conv <- .exdqlm_convergence_info(x)
   cat("Dynamic quantile state-space fit\n")
   cat("Model:", .exdqlm_model_family(x), "\n")
@@ -109,6 +111,8 @@
 }
 
 .exdqlm_fit_summary <- function(x) {
+  if (!is.null(x$observation_scale))
+    cat("Relative scale", x$observation_scale$type, "| R backend", x$diagnostics$evolution, "\n")
   draw_info <- data.frame(
     Quantity = c("state draws", "posterior predictive draws", "sigma draws", "gamma draws"),
     Dimension = c(
