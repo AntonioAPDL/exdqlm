@@ -1,0 +1,111 @@
+Q-DESN ARTICLE CODEX HANDOFF
+14 December 2026 | R005 | Antonio de León
+
+Start here
+
+Work in AntonioAPDL/Article-Q-DESN---Version-2. Audit the actual article code and implement a reversible integration of the exdqlm candidate described below. Begin with the dependency audit, historical replay and paired pilots. Preserve the existing manuscript, frozen tables, production defaults, raw data and caches. Keep the original article model runnable as an independent control. Use an isolated worktree and a new results directory. Record any local modifications before starting.
+
+Package repository  https://github.com/AntonioAPDL/exdqlm
+Branch              feature/exdqlm-scale-calibration-vnext
+Package code pin    c493ad0acef0392b08d38819489ccebcb3aa7d57
+Previous baseline   afc70fef9bfcc131252656e04ecc754551a4e290
+Article repository  https://github.com/AntonioAPDL/Article-Q-DESN---Version-2
+
+The package version still reads 1.1.2.9000. Identify the build by commit, library path and shared-object digest. The code pin above is the implementation commit. A later documentation-only commit may sit at the branch tip. Do not substitute main, CRAN or an older cached installation.
+
+1. Fetch, isolate and verify
+
+The following Linux commands create an isolated clone. Run them in one Bash shell with the R package dependencies already available. Keep the original project library available after the new library in the search path.
+
+set -euo pipefail
+BRANCH=feature/exdqlm-scale-calibration-vnext
+PIN=c493ad0acef0392b08d38819489ccebcb3aa7d57
+RUN=$(mktemp -d)
+export RUN
+git clone --single-branch --branch "$BRANCH" https://github.com/AntonioAPDL/exdqlm.git "$RUN/exdqlm"
+cd "$RUN/exdqlm"
+git merge-base --is-ancestor "$PIN" HEAD
+git log --oneline "$PIN"..HEAD
+git switch --detach "$PIN"
+git rev-parse HEAD HEAD^{tree}
+mkdir "$RUN/lib"
+export R_LIBS_USER="$RUN/lib:${R_LIBS_USER:-}"
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+R CMD INSTALL --install-tests --library="$RUN/lib" .
+Rscript --vanilla -e 'library(exdqlm); print(find.package("exdqlm")); stopifnot(normalizePath(find.package("exdqlm")) == normalizePath(file.path(Sys.getenv("RUN"),"lib","exdqlm")));print(tools::md5sum(getLoadedDLLs()[["exdqlm"]][["path"]]));sessionInfo()'
+for i in 0 1 2 3 4; do Rscript --vanilla scripts/development/extended.R "$i" > "$RUN/shard-$i.log" 2>&1; done
+
+Read scripts/development/R005.md, CORRECTION_PLAN.md, VALIDATION.md, v01_targets.md and v11_protocol.md. All are in the package checkout. Inspect the actual article working branch and compare with the December references. Do not assume the current article checkout is identical.
+
+The private exdqlm_validation_acd965b.zip holds the frozen evidence used by the earlier checks. Use only its evidence directory for this replay. Its enclosed source and bundle predate R005. Extract to a private directory, verify SHA256SUMS from the extracted kit root, and set EVIDENCE to the absolute path of its evidence subdirectory. Run from the R005 package root.
+
+Rscript scripts/development/verify_evidence.R "$EVIDENCE"
+bash scripts/development/validation.sh "$RUN/quick" "$EVIDENCE" quick 2
+Rscript scripts/development/r005_sparse.R "$EVIDENCE" "$RUN/sparse" 4
+Rscript scripts/development/v04_sparse.R "$RUN/objectives" product
+Rscript scripts/development/refine.R "$RUN/grid"
+
+The verifier checks archived results including historical failures. It cannot validate new fits by itself. If the archive is unavailable, continue the repository audit, unit tests, objective reconstruction, synthetic checks and adapter implementation. List the unavailable fixtures explicitly. Keep private artifacts and raw fitted draws outside Git.
+
+2. Identify the real model before changing it
+
+Inspect article worktrees, source calls, package namespaces, loaded shared objects and copied or patched R/C++ routines. Begin with these files if present.
+
+application/R/joint_qdesn_shared_backbone_quantile_fit.R
+application/R/joint_qdesn_recursive_mean_design.R
+application/R/joint_qdesn_recursive_predictive_mixture.R
+application/R/joint_qdesn_mq1300_review.R
+application/R/joint_qdesn_recursive_dgp_oracle.R
+application/R/joint_qdesn_dgp_integrated_acrps.R
+
+Trace callers through the scenario-specific VB and MCMC drivers and the corresponding application/tests files. For every original cell, record the likelihood and its normalization, AL/exAL shape convention, scale design, priors, intercept treatment, joint parameter sharing, power or tempering, updates, randomization and forecast action. List the exact code locations and which paths actually call exdqlm. Test any article-specific normalized horseshoe code separately. A static package readout is not a replacement for a joint MQ posterior.
+
+Reference article projection  13e6e026c040741bf4f5c40a6fe459123c3fa3a3
+Research closeout             cbaef58c293e5ad0d8fc9af1377b9e8defc078ef
+
+Recover selection logs, transformations, feature hashes, reservoir seeds, full chains, fitted readouts, path arrays and independent oracle draws. Reconcile the normal-bridge override and the conflicting model-retention descriptions in the article and supplement. Establish selection timing from dated records. If caches or chronology are missing, label the historical evidence descriptive. Run a separately registered replication with training-only selection and fresh test histories.
+
+3. Validate the forecasting operator before fitting alternatives
+
+Keep the original four model IDs and both inference engines.
+
+independent_qdesn_rhs
+joint_qdesn_rhs
+independent_exqdesn_rhs
+joint_exqdesn_rhs
+
+Check the archived 1,300-row training design, 33 origins, 30 leads and levels .05, .10, .25, .50, .75, .90, .95 against each scenario contract. Compare training-only transforms, state indexing, washout, lag buffers, one-step teacher-forced output, a single recursive path and the full issued action in that order. Perturb future and unreleased observations. Earlier forecasts must remain unchanged. Save the first divergent row and a minimal reproducer.
+
+For the December operator, keep the parameter draw fixed along a trajectory and the correct dependence across levels. Preserve joint rows. Use the declared independent coupling for independent fits. The archived reporting settings use 126 posterior rows, 16 paths per row and 32 stratified reporting uniforms. Propagate with separate uniforms. Preserve ordering, linear inverse-grid interpolation, exponential tails capped at ten training SDs and the identical-grid shortcut. Pool equal mass per parameter draw and take type 8 quantiles of responses. Score twice the trapezoidal integral of pinball loss over the original grid. Keep mean draw-specific loss, the older mean-feature action and fitted quantile uncertainty separate.
+
+For an article-generated forecast series, export an RDS list containing canonical (ordered matrix with seven columns), tau, meta (origin_index, horizon, full_time_index), model, series_id, observed, training_end and optional nonnegative integer lag. From the package root run
+
+Rscript scripts/development/v11_desn.R "$EVIDENCE/DESN" "$RUN/adapter" /absolute/path/to/series.rds
+
+The pinned fixture checks both draw couplings. It does not certify fitted historical readouts. Require exact keys and eligibility masks. Use 1e-9 scaled error as an initial same-platform deterministic tolerance. Evaluate stochastic differences against paired simulation error.
+
+4. Use the candidate safely
+
+R005 adds beta_prior_controls = list(rhs_vb="product_gaussian") for normalized RHS LDVB. It optimizes the global log mean while preserving local-global log products under the Gaussian variational family. The legacy default remains Laplace–delta. Explicitly label all changes of approximation or prior. RHS_NS is a different hyperparameter target. Never silently replace RHS with ridge.
+
+The legacy normalized Laplace–delta screen rejected 18 of 18 archived attempts. In the new three-start product-Gaussian screen, 48 fits finished, but only 8 of 16 distinct combinations agreed to within 0.01 training-response SD. The 10- and 20-coefficient fixtures passed. The 50- and 100-coefficient fixtures disagreed. Dimensions, correlations and sample sizes differ together. These results cannot establish a universal dimension threshold.
+
+For independent readouts use the v05_multistart example in R005.md with starts .05, .25 and 1. Apply the same diagnostic principles to the native joint fitter. Preserve all attempts. Withhold configurations with unstable readouts, collapse, bound saturation, unresolved grid flags, stalled updates or unexplained SPD repairs. Compare eligible cases to matched long chains. Never pick a start on held-out outcomes. If the point method passes but its SDs remain biased, restrict uncertainty claims separately.
+
+Use explicit exal_scale settings. For free shape consider nodes=48, node_tol=.001, max_nodes=1536 as a starting sensitivity run, then inspect refinement and the actual readout. Recheck narrow modes independently. Adaptive runs now test the preceding grid and movement of the shape mean and readout in SD units. Fixed-grid convergence can still coexist with grid_warning. Flagged base fits and refits now block paired uncertainty. Start a fresh checkpoint directory. To measure multistart selection uncertainty, repeat the selection rule under each mass vector.
+
+5. Establish a reference and run the paired pilot
+
+All 32 archived MCMC cells exceeded 1.01 on maximum quantile-functional R-hat. Nine exceeded it for score. Check the underlying chains and assess path noise independently. Start with four dispersed chains, 2,000 warmup and 8,000 retained draws each. Extend as needed to 16,000 and 32,000. Require rank and folded split R-hat below 1.01, bulk ESS above 1,000, tail ESS above 400 and mean MCSE below 2% of SD for nondegenerate monitored quantities. Retain failures. Double path and reporting budgets independently. Treat unresolved chains as unsuitable references.
+
+Preserve the original four unmodified article baselines. For the sensitivity study, pair histories, innovations, reservoir features, priors, selection budgets, levels, calibration windows and test origins. Cross constant and varying scales with AL and exAL. Include raw and corrected AL as controls. Compare raw, global, standardized and risk-weighted shifts. Estimate one-step transition shifts on released one-step residuals before recursion. Evaluate output shifts on frozen issued paths separately. Use a second independent split for any hybrid.
+
+Keep actual leads and preregister any pooling. The 33-origin design yields only 1.65 expected observations in a 5% tail per lead. Prefer a longer calibration prefix. Compare a frozen reservoir first. Reselection and retraining are separate experiments.
+
+Define A = constant AL, B = varying AL, C = raw varying exAL and D = corrected varying exAL. Report positive gains A−B, B−C, C−D, B−D and A−D in paired loss units. Add corrected AL versus corrected exAL and the scale-by-likelihood interaction. Report no stable scale fraction if A−D is compatible with zero. The earlier 44% was exploratory. The 12-dataset static comparison and the independent recursive pilot did not establish general superiority.
+
+Use independent histories for paired uncertainty. Report simultaneous intervals for searched comparisons, pinball loss, article aCRPS, subgroup hits, crossing before projection, conditional probability errors, response interval scores, width, both miss directions, time and failed attempts. Separate pointwise conditional-quantile intervals, simultaneous bands and predictive intervals. Tail and overlapping-horizon coverage remain unresolved. Do not transfer the median bootstrap result to these targets.
+
+6. Return to Antonio
+
+Deliver a short decision table by model, engine and target. Include the exact article and package SHAs, loaded dependency map, reproduced versus unavailable caches, selection chronology, test commands and outcomes, parity discrepancies, all failed fits, paired pilot summaries, and locations of scripts, logs and checksums. State which configurations can enter confirmation and why. Keep the full campaign on hold for configurations that have not passed. Do not promote the package, merge to main, replace historical article results or edit manuscript claims as part of this handoff.
