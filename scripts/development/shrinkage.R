@@ -1,18 +1,19 @@
-# Rscript shrinkage.R output_dir [quick|standard|extended] [workers]
+# Rscript shrinkage.R output_dir [quick|standard|extended|verify] [workers] [R|cpp|auto]
 # Sparse recovery stress tests. The held-out design is independent of training.
 # Fixed relative targets for the Gaussian median. MCMC is a short stress probe.
 suppressPackageStartupMessages(library(exdqlm))
-options(exdqlm.scale_backend="R")
 args <- commandArgs(TRUE)
+options(exdqlm.scale_backend=if(length(args)>3) args[4] else "R")
 out <- if(length(args)) args[1] else "shrink"
 mode <- if(length(args)>1) args[2] else "standard"
 workers <- if(length(args)>2) as.integer(args[3]) else 1L
 dir.create(out,recursive=TRUE,showWarnings=FALSE)
-stopifnot(mode %in% c("quick","standard","extended"))
+stopifnot(mode %in% c("quick","standard","extended","verify"))
 sc <- data.frame(n=c(200,100,100,50), p=c(10,20,50,100), rho=c(0,.5,.9,.75))
 if(mode=="quick") sc <- sc[1,,drop=FALSE]
 plan <- expand.grid(scenario=seq_len(nrow(sc)),hetero=c(FALSE,TRUE),
                     replicate=seq_len(if(mode=="extended") 5L else 1L))
+if(mode=="verify") plan <- plan[plan$scenario==2,,drop=FALSE]
 chains <- switch(mode,quick=20L,standard=150L,extended=1000L)
 run <- function(i) {
   j <- plan$scenario[i]
@@ -62,16 +63,22 @@ run <- function(i) {
   }
   ans <- list()
   for(al in c(TRUE,FALSE)) for(pr in c("ridge","rhs","rhs_gaussian","rhs_ns")) {
+    if(mode=="verify" && !pr %in% c("rhs","rhs_gaussian")) next
     ans[[length(ans)+1]] <- fitone(al,pr,TRUE)
+    if(mode=="verify") next
     if(pr!="rhs_gaussian") ans[[length(ans)+1]] <- fitone(al,pr,FALSE)
     if(j==4 && !al && pr!="ridge") ans[[length(ans)+1]] <- fitone(al,pr,TRUE,start=.1)
   }
+  message("Finished sparse cell ", i, " of ", nrow(plan))
   do.call(rbind,ans)
 }
-result <- parallel::mclapply(seq_len(nrow(plan)),run,mc.cores=workers,mc.preschedule=FALSE)
+# Start the largest problems first to reduce idle time. Return rows in plan order.
+jobs <- order(-plan$scenario,-as.integer(plan$hetero))
+result <- parallel::mclapply(jobs,run,mc.cores=workers,mc.preschedule=FALSE)[order(jobs)]
 stopifnot(all(vapply(result,is.data.frame,logical(1))))
 x <- do.call(rbind,result)
-write.csv(x,file.path(out,"shrinkage.csv"),row.names=FALSE)
+write.csv(x,file.path(out,if(mode=="verify") "verify.csv" else "shrinkage.csv"),row.names=FALSE)
+if(mode=="verify") stopifnot(!any(x$converged & x$collapse))
 print(with(x,table(vb,prior,converged,useNA="ifany")))
 print(aggregate(rmse~prior+vb,subset(x,start==1),mean))
 stopifnot(!any(nzchar(x$error)),all(is.finite(x$rmse)))
