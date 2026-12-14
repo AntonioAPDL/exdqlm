@@ -878,6 +878,7 @@ exalStaticMCMC <- function(
     if (!all(is.finite(c(xb, sigma, v, s_vec)))) return(-Inf)
     if (sigma <= 0 || any(v <= 0)) return(-Inf)
     g   <- g_from_eta(eta)
+    if (g <= L || g >= U) return(-Inf)
     A   <- as.numeric(A_of(g))[1L]
     B   <- as.numeric(B_of(g))[1L]
     lam <- as.numeric(lam_of(g))[1L]
@@ -928,7 +929,7 @@ exalStaticMCMC <- function(
     # Includes transformed Jacobian for eta and ell.
     log_det <- - (n / 2) * log(B) - (((3 * n) / 2) + a_sigma + 1) * ell
     log_prior + log_det + term1 + term2 + term3 + term4 +
-      .exal_static_ld_log_jacobian(eta = eta, ell = ell, L = L, U = U)
+      logJ(eta) + ell
   }
 
   logpost_gamma <- function(g, xb, sigma, v, s_vec) {
@@ -984,7 +985,7 @@ exalStaticMCMC <- function(
 
     info_try <- try(-as.numeric(numDeriv::hessian(fn_log, x = eta_hat)),
                     silent = TRUE)
-    info <- if (is.finite(info_try) && info_try > 0) info_try
+    info <- if (!inherits(info_try, "try-error") && is.finite(info_try) && info_try > 0) info_try
             else if (!is.null(opt$hessian)) as.numeric(opt$hessian)
             else 1e-4
     if (!is.finite(info) || info <= 0) {
@@ -1357,17 +1358,16 @@ exalStaticMCMC <- function(
         global_kernel_steps_iter <- global_kernel_steps_iter + 1L
         global_jump_attempts_iter <- global_jump_attempts_iter + 1L
         if (mh.proposal %in% c("rw", "laplace_rw")) {
-          mode_out <- find_mode_eta_ell(c(eta, ell), xb, v, s)
+          # Independence MH requires the same conditional proposal in reverse.
+          # Use a fixed start, independent of both coordinates being proposed.
+          mode_out <- find_mode_eta_ell(c(0, 0), xb, v, s)
           z_cur <- c(eta, ell)
           cur_lp <- logpost_eta_ell(z_cur, xb, v, s)
-          if (!is.finite(cur_lp)) {
-            z_cur <- c(mode_out$eta_hat, mode_out$ell_hat)
-            cur_lp <- logpost_eta_ell(z_cur, xb, v, s)
-          }
+          if (!is.finite(cur_lp)) stop("Invalid current conditional log density")
           jump_cov <- prep_cov_2d((global.eta.jump.scale^2) * mode_out$cov, fallback_diag = c(1, 1))
           jump_chol <- chol_cov_2d(jump_cov)
           z_mode <- c(mode_out$eta_hat, mode_out$ell_hat)
-          z_prop <- z_mode + as.numeric(jump_chol %*% stats::rnorm(2))
+          z_prop <- z_mode + .exal_proposal_step(jump_chol, stats::rnorm(2))
           prop_lp <- logpost_eta_ell(z_prop, xb, v, s)
           log_q_cur <- log_dmvnorm_chol2(z_cur, mean = z_mode, chol_cov = jump_chol)
           log_q_prop <- log_dmvnorm_chol2(z_prop, mean = z_mode, chol_cov = jump_chol)
@@ -1380,12 +1380,9 @@ exalStaticMCMC <- function(
           gamma <- g_from_eta(eta)
           proposal_sd_used <- sqrt(mean(diag(jump_cov)))
         } else {
-          mode_out <- find_mode_eta(eta, xb, sigma, v, s)
+          mode_out <- find_mode_eta(0, xb, sigma, v, s)
           current_lp <- logpost_eta(eta, xb, sigma, v, s)
-          if (!is.finite(current_lp)) {
-            eta <- mode_out$eta_hat
-            current_lp <- logpost_eta(eta, xb, sigma, v, s)
-          }
+          if (!is.finite(current_lp)) stop("Invalid current conditional log density")
           jump_sd <- clamp_scale(global.eta.jump.scale * sqrt(1 / pmax(mode_out$info, 1e-8)))
           eta_prop <- stats::rnorm(1, mean = mode_out$eta_hat, sd = jump_sd)
           prop_lp <- logpost_eta(eta_prop, xb, sigma, v, s)
@@ -1452,12 +1449,8 @@ exalStaticMCMC <- function(
         local_kernel_steps_iter <- local_kernel_steps_iter + 1L
         z_cur <- c(eta, ell)
         cur_lp <- logpost_eta_ell(z_cur, xb, v, s)
-        if (!is.finite(cur_lp)) {
-          mode_out <- find_mode_eta_ell(z_cur, xb, v, s)
-          z_cur <- c(mode_out$eta_hat, mode_out$ell_hat)
-          cur_lp <- logpost_eta_ell(z_cur, xb, v, s)
-        }
-        z_prop <- z_cur + as.numeric(proposal_chol %*% stats::rnorm(2))
+        if (!is.finite(cur_lp)) stop("Invalid current conditional log density")
+        z_prop <- z_cur + .exal_proposal_step(proposal_chol, stats::rnorm(2))
         prop_lp <- logpost_eta_ell(z_prop, xb, v, s)
         accepted <- is.finite(prop_lp) && (log(stats::runif(1)) < (prop_lp - cur_lp))
         if (isTRUE(accepted)) z_cur <- z_prop
@@ -1533,10 +1526,7 @@ exalStaticMCMC <- function(
         local_kernel_steps_iter <- local_kernel_steps_iter + 1L
         mode_out <- find_mode_eta(eta, xb, sigma, v, s)
         current_lp <- logpost_eta(eta, xb, sigma, v, s)
-        if (!is.finite(current_lp)) {
-          eta <- mode_out$eta_hat
-          current_lp <- logpost_eta(eta, xb, sigma, v, s)
-        }
+        if (!is.finite(current_lp)) stop("Invalid current conditional log density")
 
         proposal_sd_used <- clamp_scale(sqrt(1 / pmax(mode_out$info, 1e-8)))
 
@@ -1876,3 +1866,7 @@ exalStaticMCMC <- function(
   }
   ret
 }
+
+
+# With R = chol(Sigma), the proposal density whitens using solve(t(R), x).
+.exal_proposal_step <- function(R, z) as.numeric(crossprod(R, z))

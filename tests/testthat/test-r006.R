@@ -72,3 +72,18 @@ test_that("GIG draws preserve very small scales and reciprocal orders", {
   expect_error(.sample_gig_devroye_required(1, .5, 1, -1))
   expect_error(.sample_gig_devroye_pairs_required(1, .5, NA, 1))
 })
+
+test_that("independence proposals match the covariance in their MH density", {
+  V <- matrix(c(3, .8, .8, .7), 2)
+  R <- chol(V)
+  L <- vapply(1:2, function(i) .exal_proposal_step(R, diag(2)[, i]), numeric(2))
+  expect_equal(tcrossprod(L), V, tolerance = 1e-13)
+  expect_equal(forwardsolve(t(R), L), diag(2), tolerance = 1e-13)
+  set.seed(618)
+  x <- seq(-1, 1, length.out = 10)
+  f <- exalStaticMCMC(x + rnorm(10), cbind(1, x), .4, n.burn=3, n.mcmc=5,
+    p.global.eta.jump=1, mh.proposal="rw", verbose=FALSE,
+    sigmagam_controls=list(freeze_burnin_iters=0L))
+  expect_true(all(is.finite(f$samp.gamma)))
+  expect_true(sum(f$mh.diagnostics$trace$gamma_global_jump_attempts) > 0)
+})
