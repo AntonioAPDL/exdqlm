@@ -26,3 +26,38 @@ The full scalar benchmark has 1,000 samples and 999 bootstrap replicates in both
 - Direct calls to `competition.R` accept output, replication count, worker count, starting replicate, nodes, backend, mode and (repair mode only) original CSV. The mode is one of regular, controls, repair, flat, split or mcmc. Reuse checkpoints only for an identical script, build and experiment. Both regular and split use fresh held-out outcomes for scoring. The isolated affine and known-multiplier fits are excluded from the common ranking.
 - The extra MCMC screen tests execution. Consult the independent chain diagnostics before drawing posterior conclusions. Review collapse, node resolution, effective sample sizes and convergence even if every test passes.
 - `api.R record baseline.rds` and `legacy.R write draws.rds` run on the installed main version in separate processes. Run `api.R compare baseline.rds formals.csv` and `legacy.R compare draws.rds` using the development library. The latter requires exactly matching floating point and RNG behavior.
+
+## Q-DESN simulation checks
+
+Use the installed package in an isolated library. Run from the checkout.
+
+    Rscript scripts/development/desn_replay.R frozen.csv.gz replay.csv
+    Rscript scripts/development/desn_pilot.R pilot_ldvb LDVB
+    Rscript scripts/development/desn_pilot.R pilot_mcmc MCMC
+
+The replay input is in the private validation kit. Each of 50 independent
+series has 1,000 calibration residuals e with regime hc and 1,000 later
+outcomes y with regime h. The archived forecasts are raw, glob and two.
+Do not infer that calibration and test rows share a timestamp. Their columns
+are paired only for storage. Neither calibration nor scoring refits a model.
+
+The pilot uses the same 520 simulated observations and 128 uniforms per lead
+and origin for both fits. A two-layer fixed reservoir supplies predictors to
+independent ridge readouts, with a predictable log-scale covariate. Inputs
+through t only create the state for t+1. Training ends at 300. Calibration
+origins 300–429 precede the cutoff at 439. Test origins are 440–515.
+The one-step variants change transitions before ordering and interpolation.
+The output variants correct pooled response quantiles after recursion.
+The two estimands need not agree. Compare final corrected values by actual
+lead. Inside variants report the output of their own modified simulator in
+raw_q. Use the separate raw variant for the unmodified comparison.
+
+This exercises the interface, not a posterior predictive simulator. It uses
+plug-in coefficients, five levels with clipped tails, and short MCMC runs.
+Do not use the fixture for method ranking, interval coverage or replication
+of the article. The external engine must retain the actual fitted reservoir,
+path counts and dependence, training transforms and tail extrapolation.
+Use an engine-specific process to export forecasts if package names collide.
+Never use a posterior quantile array as future responses. For a pooled
+mixture with unequal path counts per draw, assign equal total mass per draw
+or resimulate balanced counts before using exal_path_quantiles.
