@@ -7,13 +7,6 @@
 #' two-dimensional Laplace-delta block is available through
 #' \code{vb_control$sigmagam}.
 #'
-#' @usage
-#' exdqlmLDVB(y, p0, model, df, dim.df, fix.gamma = FALSE, gam.init = NA,
-#'   fix.sigma = FALSE, sig.init = NA, dqlm.ind = FALSE, exps0,
-#'   tol = 0.1, n.samp = 200, PriorSigma = NULL, PriorGamma = NULL,
-#'   vb_control = NULL, verbose = TRUE, debug_shapes = FALSE,
-#'   debug_every = 5)
-#'
 #' @param y A univariate time-series.
 #' @param p0 The quantile of interest, a value between 0 and 1.
 #' @param model List of the state-space model including `GG`, `FF`, prior parameters `m0` and `C0`.
@@ -27,7 +20,7 @@
 #' @param exps0 Initial value for dynamic quantile. If `exps0` is not specified, it is set to the DLM estimate of the `p0` quantile.
 #' @param tol Tolerance for convergence of dynamic quantile estimates. Default is `tol=0.1`.
 #' @param n.samp Number of samples to draw from the approximated posterior distribution. Default is `n.samp=200`.
-#' @param PriorSigma List of parameters for inverse gamma prior on sigma; shape `a_sig` and scale `b_sig`. Default is an inverse gamma with mean 1 (or `sig.init` if provided) and variance 10.
+#' @param PriorSigma List of parameters for inverse gamma prior on sigma; shape `a_sig` and scale `b_sig`. Default is an inverse gamma with mean 1 and variance 10.
 #' @param PriorGamma List of parameters for truncated student-t prior on gamma; center `m_gam`, scale `s_gam` and degrees of freedom `df_gam`. Default is a standard student-t with 1 degree of freedom, truncated to the support of gamma.
 #' @param vb_control Optional normalized VB control list, usually from
 #'   [exal_make_vb_control()]. When supplied, the core VB arguments and warmup
@@ -84,6 +77,11 @@
 #' \itemize{
 #'   \item `sig.out` - As above but for the DQLM case (`gamma = 0`), the LD approximation for `sigma`.
 #' }
+#' @param scale_model Optional [exal_scale()] observation specification.
+#'   Enables the R path with structured quadrature or shape slices.
+#' @param evolution Optional fixed innovation covariance, p by p matrix or
+#'   p by p by T array. Supply unit discount factors with fixed evolution.
+#'   Otherwise discount filtering is an algorithmic approximation.
 #' @export
 #'
 #' @importFrom stats median
@@ -178,7 +176,7 @@ exdqlmLDVB <- function(y, p0, model, df, dim.df,
                        vb_control = NULL,
                        verbose = TRUE,
                        debug_shapes = FALSE,    
-                       debug_every = 5) {       
+                       debug_every = 5, scale_model = NULL, evolution = NULL) {
   if (!is.null(vb_control)) {
     vb_control <- exal_make_vb_control(control = vb_control)
     if (!is.null(vb_control$tol)) tol <- as.numeric(vb_control$tol)[1L]
@@ -192,6 +190,20 @@ exdqlmLDVB <- function(y, p0, model, df, dim.df,
   gam.init = rv$gam.init
   dqlm.ind = rv$dqlm.ind
   fix.gamma = rv$fix.gamma
+  if (!is.null(scale_model) || !is.null(evolution)) {
+    if (missing(dim.df)) dim.df <- length(model$m0)
+    gfix <- if (fix.gamma) gam.init else NULL
+    sfix <- if (fix.sigma) sig.init else NULL
+
+    if (identical(vb_control$sigmagam$factorization,"laplace_delta"))
+      stop("Use structured quadrature for scale models")
+    it <- vb_control$max_iter
+    if (is.null(it)) it <- getOption("exdqlm.max_iter",200L)
+    return(.scale_dynamic(y,model,df,dim.df,scale_model,evolution,p0,PriorSigma,PriorGamma,
+      "LDVB",n.samp,gfix,sfix,initial=if(missing(exps0)) NULL else exps0,
+      maxit=it,tol=min(tol,1e-4),verbose=verbose))
+  }
+
 
   ### Define L and U
   bounds = .gamma_bounds(p0)

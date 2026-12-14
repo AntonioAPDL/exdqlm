@@ -44,6 +44,11 @@
 #'   \item \code{transfer_input_names} - Column names of the transfer inputs
 #'   after normalization of \code{X}.
 #' }
+#' @param scale_model Optional [exal_scale()] observation specification.
+#'   Enables the R path with structured quadrature or shape slices.
+#' @param evolution Optional fixed innovation covariance, p by p matrix or
+#'   p by p by T array. Supply unit discount factors with fixed evolution.
+#'   Otherwise discount filtering is an algorithmic approximation.
 #' @export
 #'
 #' @examples
@@ -91,7 +96,7 @@ exdqlmTransferMCMC <- function(y, p0, model, X, df, dim.df, lam, tf.df,
                                slice.width = 0.1, slice.max.steps = Inf,
                                trace.diagnostics = TRUE, trace.every = 1L,
                                verbose.every = 500L, progress_callback = NULL,
-                               tf.m0 = NULL, tf.C0 = NULL) {
+                               tf.m0 = NULL, tf.C0 = NULL, scale_model = NULL, evolution = NULL) {
   prep <- .prepare_transfer_inputs(
     y = y, X = X, model = model, df = df, dim.df = dim.df,
     lam = lam, tf.df = tf.df, tf.m0 = tf.m0, tf.C0 = tf.C0,
@@ -100,6 +105,7 @@ exdqlmTransferMCMC <- function(y, p0, model, X, df, dim.df, lam, tf.df,
 
   tf.return <- exdqlmMCMC(
     y = prep$y, p0 = p0, model = prep$tf.model,
+    scale_model = scale_model, evolution = evolution,
     df = prep$tf.model.df, dim.df = prep$tf.model.dim.df,
     fix.gamma = fix.gamma, gam.init = gam.init,
     fix.sigma = fix.sigma, sig.init = sig.init,

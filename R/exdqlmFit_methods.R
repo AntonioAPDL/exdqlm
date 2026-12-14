@@ -335,6 +335,7 @@ plot.exdqlmFit <- function(x, type = c("quantile", "component", "state"), index 
 #'   (\code{k x n.samp}) returned when \code{return.draws = TRUE}.
 #' }
 #'
+#' @inheritParams exdqlmForecast
 #' @export
 #' 
 #' @examples
@@ -356,12 +357,16 @@ plot.exdqlmFit <- function(x, type = c("quantile", "component", "state"), index 
 #' }
 predict.exdqlmFit <- function(object, start.t, k, fFF = NULL, fGG = NULL,
                               plot = FALSE, add = FALSE, cols = c("purple","magenta"),
-                              cr.percent = 0.95, return.draws = FALSE, n.samp = NULL, seed=NULL, ...) {
+                              cr.percent = 0.95, return.draws = FALSE, n.samp = NULL, seed=NULL, ...,
+                              future_scale=NULL, future_evolution=NULL,
+                              discount_forecast=c("legacy","propagated"), joint_path=FALSE) {
   exdqlmForecast(
     start.t = start.t, k = k, m1 = object,
     fFF = fFF, fGG = fGG, plot = plot,
     add = add, cols = cols, cr.percent = cr.percent, 
-    return.draws = return.draws, n.samp = n.samp, seed = seed)
+    return.draws = return.draws, n.samp = n.samp, seed = seed,
+    future_scale=future_scale, future_evolution=future_evolution,
+    discount_forecast=discount_forecast, joint_path=joint_path)
 }
 
 #' Diagnostics Method for Dynamic \code{exdqlmFit} Objects

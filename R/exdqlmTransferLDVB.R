@@ -49,6 +49,11 @@
 #'   after normalization of \code{X}.
 #' }
 #'
+#' @param scale_model Optional [exal_scale()] observation specification.
+#'   Enables the R path with structured quadrature or shape slices.
+#' @param evolution Optional fixed innovation covariance, p by p matrix or
+#'   p by p by T array. Supply unit discount factors with fixed evolution.
+#'   Otherwise discount filtering is an algorithmic approximation.
 #' @export
 #'
 #' @importFrom stats median
@@ -90,7 +95,7 @@ exdqlmTransferLDVB <- function(y, p0, model, X, df, dim.df, lam, tf.df,
                                tf.m0 = NULL, tf.C0 = NULL,
                                vb_control = NULL,
                                verbose = TRUE,
-                               debug_shapes = FALSE, debug_every = 5) {
+                               debug_shapes = FALSE, debug_every = 5, scale_model = NULL, evolution = NULL) {
   prep <- .prepare_transfer_inputs(
     y = y, X = X, model = model, df = df, dim.df = dim.df,
     lam = lam, tf.df = tf.df, tf.m0 = tf.m0, tf.C0 = tf.C0,
@@ -119,13 +124,16 @@ exdqlmTransferLDVB <- function(y, p0, model, X, df, dim.df, lam, tf.df,
       if (ncol(model$FF) != TT) stop("time-varying dimension of FF does not match length of y")
     }
     FF = matrix(model$FF, p, TT); model$FF = FF
+    if(!is.null(scale_model) || !is.null(evolution)) exps0 <- rep(0,TT) else {
     init.dlm = dlm_df(y, model, df, dim.df, s.priors = list(l0 = 1, S0 = 1), just.lik = FALSE)
     exps0 = apply(FF * t(init.dlm$m), 2, sum) + stats::qnorm(p0, 0, sqrt(init.dlm$s[TT]))
+    }
   }
 
   # fit transfer-function exdqlm
   tf.return = exdqlmLDVB(
     y = y, p0 = p0, model = tf.model,
+    scale_model = scale_model, evolution = evolution,
     df = tf.model.df, dim.df = tf.model.dim.df,
     fix.gamma = fix.gamma, gam.init = gam.init,
     fix.sigma = fix.sigma, sig.init = sig.init,

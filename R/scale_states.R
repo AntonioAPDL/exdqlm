@@ -1,0 +1,152 @@
+# Fixed-Q models use an exact Gaussian conditional. Discount Q is recomputed
+# from conditional filtering variances and is explicitly an algorithmic fit.
+.scale_cov <- function(Q,p,n) {
+  if(is.null(Q)) return(NULL)
+  if(!is.numeric(Q) || !length(dim(Q)) || !length(Q) ||
+     !(identical(dim(Q),c(p,p)) || identical(dim(Q),c(p,p,n))) ||
+     any(!is.finite(Q))) stop("Invalid evolution covariance dimensions")
+  Q <- array(Q,c(p,p,n))
+  for(i in seq_len(n)) {
+    M <- matrix(Q[,,i],p)
+    if(!isSymmetric(M) || min(eigen(M,symmetric=TRUE,only.values=TRUE)$values)< -1e-10)
+      stop("Evolution covariance must be symmetric positive semidefinite")
+  }
+  Q
+}
+
+.scale_root <- function(V) {
+  a <- eigen((V+t(V))/2,symmetric=TRUE)
+  if(min(a$values)< -1e-8*max(1,max(a$values))) stop("Indefinite state covariance")
+  sweep(a$vectors,2,sqrt(pmax(0,a$values)),"*")
+}
+
+.scale_state <- function(dyn,z,noise,draw) {
+  F <- dyn$F; n <- ncol(F); p <- nrow(F); G <- dyn$G
+  y <- v <- rep(NA_real_,n); y[dyn$obs] <- z; v[dyn$obs] <- noise
+  m <- a <- matrix(0,p,n); C <- R <- array(0,c(p,p,n))
+  root <- lag <- J <- R
+  prev <- dyn$model$m0; V <- dyn$model$C0
+  err <- rep(NA_real_,n); logZ <- 0
+  for(i in seq_len(n)) {
+    g <- matrix(G[,,i],p)
+    pred <- drop(g%*%prev)
+    P <- g%*%V%*%t(g)
+    r <- P+if(is.null(dyn$Q)) dyn$D*P else matrix(dyn$Q[,,i],p)
+    R[,,i] <- r; a[,i] <- pred
+    if(!is.na(y[i])) {
+      f <- F[,i]; h <- drop(r%*%f); s <- sum(h*f)+v[i]
+      if(!is.finite(s) || s<=0) stop("Nonpositive forecast variance")
+      e <- y[i]-sum(pred*f)
+      err[i] <- e/sqrt(s)
+      logZ <- logZ+stats::dnorm(e,0,sqrt(s),log=TRUE)
+      prev <- pred+h*(e/s)
+      V <- r-tcrossprod(h)/s
+    } else {
+      prev <- pred; V <- r
+    }
+    m[,i] <- prev; C[,,i] <- V
+  }
+  sm <- m; S <- C
+  root[,,n] <- .scale_root(matrix(C[,,n],p))
+  if(n>1) for(i in (n-1L):1L) {
+    r <- matrix(R[,,i+1],p); V <- matrix(C[,,i],p)
+    # Moore-Penrose inverse on deterministic state subspaces
+    E <- eigen(r,symmetric=TRUE)
+    l <- E$values
+    take <- l>max(l)*p*.Machine$double.eps
+    l[!take] <- 0; l[take] <- 1/l[take]
+    B <- V%*%t(matrix(G[,,i+1],p))%*%tcrossprod(sweep(E$vectors,2,l,"*"),E$vectors)
+    J[,,i] <- B
+    sm[,i] <- m[,i]+B%*%(sm[,i+1]-a[,i+1])
+    lag[,,i] <- B%*%matrix(S[,,i+1],p)
+    S[,,i] <- V+B%*%(matrix(S[,,i+1],p)-r)%*%t(B)
+    root[,,i] <- .scale_root(V-B%*%r%*%t(B))
+  }
+  theta <- list(sm=sm,sC=S,fm=m,fC=C,lag=lag,J=J,root=root,
+                standard.forecast.errors=err)
+  if(draw) theta$path <- .scale_path(theta)
+  signal <- colSums(F*if(draw) theta$path else sm)
+  variance <- vapply(seq_len(n),function(i)
+    sum(F[,i]*(matrix(S[,,i],p)%*%F[,i])),numeric(1))
+  theta$variance <- variance[dyn$obs]
+  theta$signal <- signal[dyn$obs]
+  # log evidence minus expected log sites equals negative path KL, even for
+  # degenerate transitions with the same support in prior and posterior.
+  theta$neg_kl <- logZ-sum(stats::dnorm(z,theta$signal,sqrt(noise),log=TRUE)-
+                             theta$variance/(2*noise))
+  theta
+}
+
+.scale_path <- function(theta) {
+  x <- theta$sm; n <- ncol(x); p <- nrow(x)
+  for(i in n:1L) {
+    if(i<n) x[,i] <- x[,i]+matrix(theta$J[,,i],p)%*%(x[,i+1]-theta$sm[,i+1])
+    x[,i] <- x[,i]+matrix(theta$root[,,i],p)%*%stats::rnorm(p)
+  }
+  x
+}
+
+.scale_dynamic <- function(y,model,df,dim.df,sm,Q,tau,PriorSigma,PriorGamma,
+                           engine,n,gfix,sfix,initial=NULL,...) {
+  y <- as.numeric(y); N <- length(y); p <- length(model$m0)
+  if(any(!is.finite(df)) || any(df<=0 | df>1) || any(dim.df<1) ||
+     any(dim.df!=as.integer(dim.df))) stop("Invalid discount blocks")
+  D <- make_df_mat(df,dim.df,p)
+  if(!is.null(Q) && any(df!=1)) stop("Use unit discounts with explicit evolution")
+  Q <- .scale_cov(Q,p,N)
+  if(nrow(model$FF)!=p || !ncol(model$FF)%in%c(1,N) ||
+     !all(dim(model$GG)[1:2]==p) || !length(model$GG)%in%c(p*p,p*p*N) ||
+     any(!is.finite(c(model$FF,model$GG,model$m0,model$C0)))) stop("Invalid dynamic design")
+  F <- model$FF <- matrix(model$FF,p,N)
+  G <- model$GG <- array(model$GG,c(p,p,N))
+  obs <- !is.na(y)
+  sm <- .scale_setup(sm,N)
+  full <- sm
+  if(!is.null(sm$Z)) sm$Z <- sm$Z[obs,,drop=FALSE]
+  if(!is.null(sm$offset)) sm$offset <- sm$offset[obs]
+  if(is.null(initial)) initial <- rep(0,N)
+  if(length(initial)!=N || any(!is.finite(initial))) stop("Invalid initial signal")
+  dyn <- list(model=model,y=y,obs=obs,F=F,G=G,D=D,Q=Q,df=df,dim.df=dim.df,
+              initial=initial[obs],full=full)
+  ig <- if(is.null(PriorSigma)) c(2.1,1.1) else c(PriorSigma$a_sig,PriorSigma$b_sig)
+  bd <- c(L.fn(tau),U.fn(tau))
+  .scale_fit(y[obs],matrix(1,sum(obs),1),tau,sm,engine,n,ig,
+             .static_beta_prior_make("ridge",1,0,matrix(1)),bd,
+             lp=.scale_lp(bd,PriorGamma),gfix=gfix,sfix=sfix,dyn=dyn,...)
+}
+
+.scale_dynamic_output <- function(out,dyn,fit,engine,n) {
+  F <- dyn$F; p <- nrow(F); N <- ncol(F)
+  out$X <- out$qbeta <- out$case_weights <- NULL
+  out$y <- dyn$y; out$model <- dyn$model; out$df <- dyn$df; out$dim.df <- dyn$dim.df
+  out$evolution <- dyn$Q
+  out$diagnostics$evolution <- if(is.null(dyn$Q)) "algorithmic_discount" else "fixed_covariance"
+  out$observed <- dyn$obs
+  sm <- out$observation_scale
+  sm$Z <- dyn$full$Z; sm$offset <- dyn$full$offset
+  out$observation_scale <- sm
+  Z <- .scale_new(sm,if(sm$type=="known") sm$offset else sm$Z,N)
+  theta <- fit$theta
+  if(engine=="LDVB") {
+    path <- array(0,c(p,N,n))
+    for(i in seq_len(n)) path[,,i] <- .scale_path(theta)
+  } else {
+    path <- fit$path
+    out$samp.vts <- out$samp.v; out$samp.sts <- out$samp.s
+    # Terminal filtering and smoothing coincide. Use empirical terminal moments.
+    term <- matrix(path[,N,],p,n)
+    theta$fm[,N] <- rowMeans(term)
+    if(n>1) theta$fC[,,N] <- stats::cov(t(term))
+    theta$sm <- matrix(rowMeans(matrix(path,p*N,n)),p,N)
+    if(n>1) for(i in seq_len(N)) theta$sC[,,i] <- stats::cov(t(matrix(path[,i,],p,n)))
+  }
+  out$theta.out <- theta[c("sm","sC","fm","fC","standard.forecast.errors")]
+  out$map.standard.forecast.errors <- theta$standard.forecast.errors
+  out$samp.theta <- path
+  pred <- matrix(0,N,n)
+  for(i in seq_len(n)) pred[,i] <- rexal(N,out$p0,colSums(F*matrix(path[,,i],p)),
+    as.numeric(out$samp.sigma[i])*.scale_draw(sm,Z,i),as.numeric(out$samp.gamma[i]))
+  out$samp.post.pred <- pred
+  class(out) <- .exdqlm_fit_class(paste0("exdqlm",engine))
+  out
+}

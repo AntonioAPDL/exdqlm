@@ -2,22 +2,6 @@
 #'
 #' The function applies a Markov chain Monte Carlo (MCMC) algorithm to sample the posterior of an exDQLM.
 #'
-#' @usage
-#' exdqlmMCMC(y, p0, model, df, dim.df, fix.gamma = FALSE, gam.init = NA,
-#'   fix.sigma = FALSE, sig.init = NA, dqlm.ind = FALSE, Sig.mh,
-#'   joint.sample = FALSE, n.burn = 2000, n.mcmc = 1500,
-#'   init.from.isvb = FALSE, PriorSigma = NULL, PriorGamma = NULL,
-#'   verbose = TRUE, init.from.vb = TRUE, vb_init_controls = NULL,
-#'   vb_init_fit = NULL, mcmc_control = NULL, sigmagam_controls = NULL,
-#'   latent_state_controls = NULL, theta_state_controls = NULL,
-#'   dqlm_sigma_controls = NULL,
-#'   mh.proposal = c("collapsed_slice", "slice", "laplace_rw", "rw"),
-#'   mh.adapt = TRUE, mh.adapt.interval = 50L,
-#'   mh.target.accept = c(0.20, 0.45), mh.scale.bounds = c(0.1, 10),
-#'   mh.max_scale.step = 0.35, mh.min_burn_adapt = 50L,
-#'   slice.width = 0.1, slice.max.steps = Inf, trace.diagnostics = TRUE,
-#'   trace.every = 1L, verbose.every = 500L, progress_callback = NULL)
-#'
 #' @param y A univariate time-series.
 #' @param p0 The quantile of interest, a value between 0 and 1.
 #' @param model List of the state-space model including \code{GG}, \code{FF},
@@ -102,7 +86,7 @@
 #'   workflow-level progress logging.
 #' @param PriorSigma List of parameters for inverse gamma prior on sigma; shape
 #'   \code{a_sig} and scale \code{b_sig}. Default is an inverse gamma with mean
-#'   1, or \code{sig.init} when supplied, and variance 10.
+#'   1 and variance 10.
 #' @param PriorGamma List of parameters for truncated Student-t prior on gamma;
 #'   center \code{m_gam}, scale \code{s_gam}, and degrees of freedom
 #'   \code{df_gam}. Default is a standard Student-t with 1 degree of freedom,
@@ -141,6 +125,11 @@
 #'   \item `mh.diagnostics` - MH tuning diagnostics (proposal mode, scaling path, adaptation summary).
 #'   \item `diagnostics` - ESS and chain-ready summaries for sigma/gamma.
 #' }
+#' @param scale_model Optional [exal_scale()] observation specification.
+#'   Enables the R path with structured quadrature or shape slices.
+#' @param evolution Optional fixed innovation covariance, p by p matrix or
+#'   p by p by T array. Supply unit discount factors with fixed evolution.
+#'   Otherwise discount filtering is an algorithmic approximation.
 #' @export
 #'
 #' @examples
@@ -271,7 +260,7 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
                     mh.max_scale.step=0.35,mh.min_burn_adapt=50L,
                     slice.width=0.1,slice.max.steps=Inf,
                     trace.diagnostics=TRUE,trace.every=1L,verbose.every=500L,
-                    progress_callback=NULL){
+                    progress_callback=NULL, scale_model = NULL, evolution = NULL){
   if (!is.null(mcmc_control)) {
     mcmc_control <- exal_make_mcmc_control(control = mcmc_control)
     if (!is.null(mcmc_control$n_burn)) n.burn <- as.integer(mcmc_control$n_burn)[1L]
@@ -295,6 +284,22 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
   gam.init = rv$gam.init
   dqlm.ind = rv$dqlm.ind
   fix.gamma = rv$fix.gamma
+  if (!is.null(scale_model) || !is.null(evolution)) {
+    if (missing(dim.df)) dim.df <- length(model$m0)
+    gfix <- if (fix.gamma) gam.init else NULL
+    sfix <- if (fix.sigma) sig.init else NULL
+
+    kernel <- match.arg(mh.proposal)
+    if (!kernel %in% c("slice","collapsed_slice") || joint.sample ||
+        !is.null(vb_init_fit) || !is.null(vb_init_controls) || init.from.isvb ||
+        !is.null(sigmagam_controls) || !is.null(latent_state_controls) ||
+        !is.null(theta_state_controls) || !is.null(dqlm_sigma_controls))
+      stop("Scale MCMC requires R FFBS, slice or collapsed_slice and native initialization")
+    return(.scale_dynamic(y,model,df,dim.df,scale_model,evolution,p0,PriorSigma,PriorGamma,
+      "MCMC",n.mcmc,gfix,sfix,burn=n.burn,callback=progress_callback,
+      warm=isTRUE(init.from.vb),collapse=kernel=="collapsed_slice",verbose=verbose))
+  }
+
 
   ### MCMC iterations
   if(n.mcmc<=0){
