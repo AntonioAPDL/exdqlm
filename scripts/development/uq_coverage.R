@@ -48,11 +48,21 @@ one <- function(i) {
   # Weight and sample draws precede all estimator-specific RNG use.
   masses <- matrix(rexp(B*n), B, n)
   masses <- masses / (rowSums(masses)/n)
-  fit <- function(w) {
+  fit <- function(w,replicate_id) {
     z <- cbind(QR = qr_at(y,w))
     for (al in c(TRUE,FALSE)) {
-      f <- exalStaticLDVB(y, X, tau, al.ind = al, scale_model = sm, case_weights = w,
-                          max_iter = 500, n.samp = 1, verbose = FALSE)
+      # Reuse exactly the same sample, weights and initial values on retry.
+      # Point estimates use analytic moments, never the post-fit draw.
+      estimate <- function(cap) {
+        exalStaticLDVB(y, X, tau, al.ind = al, scale_model = sm, case_weights = w,
+                       max_iter = cap, n.samp = 1, verbose = FALSE)
+      }
+      f <- estimate(500L)
+      if (!isTRUE(f$converged)) {
+        f <- estimate(3000L)
+        cat("Extended fit",i,"replicate",replicate_id,"AL",al,
+            "iterations",f$iter,"change",f$diagnostics$change,"\n")
+      }
       if (!isTRUE(f$converged)) stop("Nonconverged refit at data set ",i)
       # Reuse this converged fit for each deterministic calibration rule.
       m <- c("raw","standardized","risk")
@@ -62,8 +72,8 @@ one <- function(i) {
     }
     z
   }
-  point <- fit(rep(1, n))
-  estimate <- vapply(seq_len(B), function(j) c(fit(masses[j,])), numeric(length(point)))
+  point <- fit(rep(1, n),0L)
+  estimate <- vapply(seq_len(B), function(j) c(fit(masses[j,],j)), numeric(length(point)))
   bounds <- t(apply(estimate, 1L, quantile, c(.05, .95), type = 7))
   result <- do.call(rbind, lapply(c("percentile","basic"), function(kind) {
     lim <- if (kind == "basic") 2*c(point) - bounds[,2:1] else bounds
@@ -76,8 +86,14 @@ one <- function(i) {
   stopifnot(file.rename(paste0(file,".tmp"), file))
   result
 }
-ans <- if (.Platform$OS.type == "windows") lapply(seq_len(M), one) else
-  parallel::mclapply(seq_len(M), one, mc.cores = threads, mc.set.seed = FALSE)
+# Place pending jobs first so restarting cannot funnel all misses into a
+# single worker. Each data set has its own seed and therefore fixed masses.
+ids <- seq_len(M)
+done <- file.exists(file.path(out, "checkpoints", sprintf("rep%04d.rds",ids)))
+ids <- ids[order(done)]
+ans <- if (.Platform$OS.type == "windows") lapply(ids, one) else
+  parallel::mclapply(ids, one, mc.cores = threads, mc.set.seed = FALSE)
+ans <- ans[order(ids)]
 stopifnot(all(vapply(ans, is.data.frame, logical(1))))
 d <- do.call(rbind, ans)
 g <- aggregate(cbind(error, width, cover) ~ method + x + kind, d, mean)
