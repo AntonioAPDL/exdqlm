@@ -38,7 +38,7 @@ for(n in Ns) {
                             n.samp=4,verbose=FALSE,max_iter=300) else
         exalStaticMCMC(y,X,.3,scale_model=spec,
                        case_weights=if(job=="log_weighted_mc") seq(.2,1.8,length.out=n),
-                       n.burn=25,n.mcmc=100,verbose=FALSE)
+                       n.burn=25,n.mcmc=100,slice.width=.4,verbose=FALSE)
     }
     for(i in seq_len(R)) {
       res <- list()
