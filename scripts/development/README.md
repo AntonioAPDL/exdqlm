@@ -61,3 +61,7 @@ Use an engine-specific process to export forecasts if package names collide.
 Never use a posterior quantile array as future responses. For a pooled
 mixture with unequal path counts per draw, assign equal total mass per draw
 or resimulate balanced counts before using exal_path_quantiles.
+
+## December simulation validation
+
+See [VALIDATION.md](VALIDATION.md) for the V01–V11 execution commands, evidence checks and limits on interpretation. The [target ledger](v01_targets.md) documents the dispatch and likelihood for each model.

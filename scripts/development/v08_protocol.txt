@@ -1,0 +1,11 @@
+14 Dec 2026. Locked expansion after initial 1000 median samples and before
+inspection of tail summaries. Use nonoverlapping additional IDs 1001-2500
+for both median_AL and tail_t5. Keep all results. Primary comparisons:
+stratified LDVB percentile vs Gaussian LDVB for pointwise coverage at 95%
+in each group. Equivalence margin 2 percentage points, judge against two-sided
+95% Clopper-Pearson intervals (descriptive, no multiplicity adjustment).
+At 95%, Monte Carlo target for 2500 is about 0.44 percentage points. Separate
+initial and expansion blocks. Secondary methods and nominal levels exploratory.
+Do not pool independent groups within one training sample for MCSE. These
+design choices are analyst assumptions. MCMC calibration strata under
+proper priors are separate from repeated-sample interval coverage.
