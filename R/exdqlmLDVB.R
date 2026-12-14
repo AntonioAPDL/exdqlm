@@ -78,7 +78,14 @@
 #'   \item `sig.out` - As above but for the DQLM case (`gamma = 0`), the LD approximation for `sigma`.
 #' }
 #' @param scale_model Optional [exal_scale()] observation specification.
-#'   Enables the R path with structured quadrature or shape slices.
+#'   Uses the selected scale backend, with deterministic transitions allowed.
+#'   The varying-scale fit stores observation_scale, observed, evolution and
+#'   diagnostics. Conditional errors are retrospective. Score genuinely issued
+#'   forecasts on withheld outcomes with [exal_score()].
+#'   The scale engine integrates the structured shape and scale factor by
+#'   quadrature. Its stopping tolerance is at most 1e-4. Initialize the
+#'   location path through exps0. Free scalar shape and scale are updated
+#'   jointly from that path, independently of gam.init and sig.init.
 #' @param evolution Optional fixed innovation covariance, p by p matrix or
 #'   p by p by T array. Supply unit discount factors with fixed evolution.
 #'   Otherwise discount filtering is an algorithmic approximation.
@@ -178,6 +185,9 @@ exdqlmLDVB <- function(y, p0, model, df, dim.df,
                        debug_shapes = FALSE,    
                        debug_every = 5, scale_model = NULL, evolution = NULL) {
   if (!is.null(vb_control)) {
+    if (!is.null(scale_model) || !is.null(evolution)) {
+      vb_control <- utils::modifyList(list(tol=tol,verbose=verbose),vb_control)
+    }
     vb_control <- exal_make_vb_control(control = vb_control)
     if (!is.null(vb_control$tol)) tol <- as.numeric(vb_control$tol)[1L]
     if (!is.null(vb_control$verbose)) verbose <- isTRUE(vb_control$verbose)

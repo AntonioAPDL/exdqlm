@@ -50,7 +50,14 @@
 #' }
 #'
 #' @param scale_model Optional [exal_scale()] observation specification.
-#'   Enables the R path with structured quadrature or shape slices.
+#'   Uses the selected scale backend, with deterministic transitions allowed.
+#'   The varying-scale fit stores observation_scale, observed, evolution and
+#'   diagnostics. Conditional errors are retrospective. Score genuinely issued
+#'   forecasts on withheld outcomes with [exal_score()].
+#'   The scale engine integrates the structured shape and scale factor by
+#'   quadrature. Its stopping tolerance is at most 1e-4. Initialize the
+#'   location path through exps0. Free scalar shape and scale are updated
+#'   jointly from that path, independently of gam.init and sig.init.
 #' @param evolution Optional fixed innovation covariance, p by p matrix or
 #'   p by p by T array. Supply unit discount factors with fixed evolution.
 #'   Otherwise discount filtering is an algorithmic approximation.

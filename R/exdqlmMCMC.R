@@ -126,7 +126,15 @@
 #'   \item `diagnostics` - ESS and chain-ready summaries for sigma/gamma.
 #' }
 #' @param scale_model Optional [exal_scale()] observation specification.
-#'   Enables the R path with structured quadrature or shape slices.
+#'   Uses the selected scale backend, with deterministic transitions allowed.
+#'   The varying-scale fit stores observation_scale, observed, evolution and
+#'   diagnostics. Conditional errors are retrospective. Score genuinely issued
+#'   forecasts on withheld outcomes with [exal_score()].
+#'   The scale engine supports shape slices and LDVB initialization. Supply
+#'   max_iter and tol in vb_init_controls, or a converged compatible fitting
+#'   object in vb_init_fit. The mcmc_control field thin sets the number of
+#'   post-burn transitions per retained draw. Legacy MH, block freezing and
+#'   bounded stepping-out schedules are unavailable on this path.
 #' @param evolution Optional fixed innovation covariance, p by p matrix or
 #'   p by p by T array. Supply unit discount factors with fixed evolution.
 #'   Otherwise discount filtering is an algorithmic approximation.
@@ -262,6 +270,11 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
                     trace.diagnostics=TRUE,trace.every=1L,verbose.every=500L,
                     progress_callback=NULL, scale_model = NULL, evolution = NULL){
   if (!is.null(mcmc_control)) {
+    if (!is.null(scale_model) || !is.null(evolution)) {
+      # A partial list overrides only the supplied arguments.
+      mcmc_control <- utils::modifyList(list(n_burn=n.burn,n_mcmc=n.mcmc,
+        verbose=verbose,init_from_vb=init.from.vb),mcmc_control)
+    }
     mcmc_control <- exal_make_mcmc_control(control = mcmc_control)
     if (!is.null(mcmc_control$n_burn)) n.burn <- as.integer(mcmc_control$n_burn)[1L]
     if (!is.null(mcmc_control$n_mcmc)) n.mcmc <- as.integer(mcmc_control$n_mcmc)[1L]
@@ -291,13 +304,29 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
 
     kernel <- match.arg(mh.proposal)
     if (!kernel %in% c("slice","collapsed_slice") || joint.sample ||
-        !is.null(vb_init_fit) || !is.null(vb_init_controls) || init.from.isvb ||
+        init.from.isvb || !identical(slice.max.steps, Inf) ||
         !is.null(sigmagam_controls) || !is.null(latent_state_controls) ||
         !is.null(theta_state_controls) || !is.null(dqlm_sigma_controls))
-      stop("Scale MCMC requires R FFBS, slice or collapsed_slice and native initialization")
+      stop("Scale MCMC requires FFBS, uncapped shape slices and native initialization")
+    if(!is.null(vb_init_controls) && (!is.list(vb_init_controls) ||
+       any(!names(vb_init_controls)%in%c("tol","max_iter","method","n_samp_xi","verbose")) ||
+       (!is.null(vb_init_controls$method) && vb_init_controls$method!="ldvb")))
+      stop("Scale warm starts support LDVB with max_iter and tol")
+    if(!is.null(vb_init_fit) && !is.null(vb_init_controls))
+      stop("Choose one of vb_init_fit and vb_init_controls")
+    if(length(slice.width)!=1L || !is.finite(slice.width) || slice.width<=0)
+      stop("slice.width must be positive")
+    start <- list()
+    if(is.null(gfix) && !is.na(gam.init)) start$gamma <- gam.init
+    if(is.null(sfix) && !is.na(sig.init)) start$sigma <- sig.init
+    thin <- if(is.null(mcmc_control$thin)) 1L else mcmc_control$thin
+    warm_it <- if(is.null(vb_init_controls$max_iter)) 300L else vb_init_controls$max_iter
+    warm_tol <- if(is.null(vb_init_controls$tol)) 1e-6 else vb_init_controls$tol
     return(.scale_dynamic(y,model,df,dim.df,scale_model,evolution,p0,PriorSigma,PriorGamma,
       "MCMC",n.mcmc,gfix,sfix,burn=n.burn,callback=progress_callback,
-      warm=isTRUE(init.from.vb),collapse=kernel=="collapsed_slice",verbose=verbose))
+      thin=thin,prefit=vb_init_fit,init=start,slice_width=slice.width,
+      maxit=warm_it,tol=warm_tol,warm=isTRUE(init.from.vb) && is.null(vb_init_fit),
+      collapse=kernel=="collapsed_slice",verbose=verbose))
   }
 
 

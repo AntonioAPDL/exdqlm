@@ -84,7 +84,8 @@
 
 .exdqlm_fit_print <- function(x) {
   if (!is.null(x$observation_scale))
-    cat("Relative scale", x$observation_scale$type, "| R backend", x$diagnostics$evolution, "\n")
+    cat("Relative scale",x$observation_scale$type,"| state backend",x$diagnostics$backend,
+        "|",x$diagnostics$evolution,"\n")
   conv <- .exdqlm_convergence_info(x)
   cat("Dynamic quantile state-space fit\n")
   cat("Model:", .exdqlm_model_family(x), "\n")
@@ -111,8 +112,6 @@
 }
 
 .exdqlm_fit_summary <- function(x) {
-  if (!is.null(x$observation_scale))
-    cat("Relative scale", x$observation_scale$type, "| R backend", x$diagnostics$evolution, "\n")
   draw_info <- data.frame(
     Quantity = c("state draws", "posterior predictive draws", "sigma draws", "gamma draws"),
     Dimension = c(
@@ -363,14 +362,16 @@ predict.exdqlmFit <- function(object, start.t, k, fFF = NULL, fGG = NULL,
                               plot = FALSE, add = FALSE, cols = c("purple","magenta"),
                               cr.percent = 0.95, return.draws = FALSE, n.samp = NULL, seed=NULL, ...,
                               future_scale=NULL, future_evolution=NULL,
-                              discount_forecast=c("legacy","propagated"), joint_path=FALSE) {
+                              discount_forecast=c("legacy","propagated"), joint_path=FALSE,
+                              predictive_method=c("empirical","mixture")) {
   exdqlmForecast(
     start.t = start.t, k = k, m1 = object,
     fFF = fFF, fGG = fGG, plot = plot,
     add = add, cols = cols, cr.percent = cr.percent, 
     return.draws = return.draws, n.samp = n.samp, seed = seed,
     future_scale=future_scale, future_evolution=future_evolution,
-    discount_forecast=discount_forecast, joint_path=joint_path)
+    discount_forecast=discount_forecast, joint_path=joint_path,
+    predictive_method=predictive_method)
 }
 
 #' Diagnostics Method for Dynamic \code{exdqlmFit} Objects

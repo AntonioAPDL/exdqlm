@@ -11,6 +11,10 @@
 #'   (legacy) or to the propagated covariance.
 #' @param joint_path Simulate coherent trajectories from aligned terminal
 #'   draws on the opt-in state path. Requires return.draws = TRUE.
+#' @param predictive_method For scale fits with draws, estimate the predictive
+#'   quantile empirically or by inverting the mean conditional CDF at each
+#'   horizon. The latter integrates out observation noise for fixed draws
+#'   of the parameters and future states.
 #' @param start.t Integer index at which forecasts start (must be within the span of the fitted model in \code{m1}).
 #' @param k Integer number of steps ahead to forecast.
 #' @param m1 A fitted dynamic \code{exdqlmFit} object, such as an object
@@ -55,6 +59,12 @@
 #'   \item \code{samp.fore} Optional posterior predictive forecast draws
 #'   (\code{k x n.samp}) returned when \code{return.draws = TRUE}.
 #' }
+#' Scale fits require a prefix ending at start.t and explicit future designs.
+#' With draws, signal_draws stores simulated locations, draw_index identifies
+#' their aligned parameter draws and predictive_quantile estimates the fitted
+#' level of the observation distribution. ff remains the mean latent signal.
+#' Marginal forecasts independently simulate accumulated innovations for
+#' each horizon. Use joint_path for cross-horizon inference.
 #'
 #' @examples
 #' \donttest{
@@ -79,7 +89,8 @@
 exdqlmForecast = function(start.t,k,m1,fFF=NULL,fGG=NULL,plot=FALSE,add=FALSE,cols=c("purple","magenta"),cr.percent=0.95,
                           return.draws=FALSE,n.samp=NULL,seed=NULL,
                           future_scale=NULL, future_evolution=NULL,
-                          discount_forecast=c("legacy","propagated"), joint_path=FALSE){
+                          discount_forecast=c("legacy","propagated"), joint_path=FALSE,
+                          predictive_method=c("empirical","mixture")){
 
   # check inputs
   y = m1$y
@@ -88,7 +99,13 @@ exdqlmForecast = function(start.t,k,m1,fFF=NULL,fGG=NULL,plot=FALSE,add=FALSE,co
   if(!is.exdqlmFit(m1)){
     stop("m1 must be a fitted dynamic exdqlmFit object from 'exdqlmLDVB()', 'exdqlmMCMC()', or legacy 'exdqlmISVB()'")
   }
-  if(cr.percent<=0 | cr.percent>=1){
+  .scale_count(start.t)
+  .scale_count(k)
+  if (start.t>TT) stop("start.t exceeds the fitted length")
+  if (!is.logical(joint_path) || length(joint_path)!=1 || is.na(joint_path))
+    stop("joint_path must be TRUE or FALSE")
+  predictive_method <- match.arg(predictive_method)
+  if(length(cr.percent)!=1 || !is.finite(cr.percent) || cr.percent<=0 || cr.percent>=1){
     stop("cr.percent must be between 0 and 1")
   }
   if(!is.logical(return.draws) || length(return.draws)!=1 || is.na(return.draws)){
@@ -108,6 +125,7 @@ exdqlmForecast = function(start.t,k,m1,fFF=NULL,fGG=NULL,plot=FALSE,add=FALSE,co
     }
   }
   half.alpha = (1 - cr.percent)/2
+  if (is.null(fFF) && !is.null(fGG)) stop("Provide fFF together with fGG")
   if(is.null(fFF)){
      if(TT-start.t < k){ stop("fFF and fGG must be provided for forecasts extending past the length of the estimated exdqlm")}
      fFF = m1$model$FF[,(start.t+1):(start.t+k),drop=FALSE]
@@ -115,6 +133,7 @@ exdqlmForecast = function(start.t,k,m1,fFF=NULL,fGG=NULL,plot=FALSE,add=FALSE,co
   }else{
     if(is.null(fGG)){ stop("fGG must be provided when fFF is provided") }
     if(is.null(dim(fFF))){
+      if (!length(fFF)%in%c(p,p*k)) stop("Invalid length of fFF")
       fFF = matrix(fFF,nrow=p)
     }else{
       fFF = as.matrix(fFF)
@@ -144,8 +163,12 @@ exdqlmForecast = function(start.t,k,m1,fFF=NULL,fGG=NULL,plot=FALSE,add=FALSE,co
     stop("fGG must be either a matrix (non-time-varying) or an array of depth k (time-varying)")
   }
 
+  if (!is.numeric(fGG) || !is.numeric(fFF) || any(!is.finite(fGG)) || any(!is.finite(fFF)))
+    stop("Provide finite numeric future designs")
   discount_forecast <- match.arg(discount_forecast)
   sm <- m1$observation_scale
+  if (predictive_method=="mixture" && (is.null(sm) || !return.draws))
+    stop("Predictive mixture inversion requires a scale fit and return.draws = TRUE")
   Znew <- .scale_new(sm, future_scale, k)
   if (!is.null(m1$evolution) && is.null(future_evolution))
     stop("Supply future_evolution for fixed evolution forecasts")
@@ -188,6 +211,12 @@ exdqlmForecast = function(start.t,k,m1,fFF=NULL,fGG=NULL,plot=FALSE,add=FALSE,co
     if(length(gamma.draws)==0){
       gamma.draws = rep(0,length(sigma.draws))
     }
+    if (!is.null(sm) && (length(sigma.draws)!=length(gamma.draws) ||
+        !identical(dim(m1$samp.theta),c(p,TT,length(sigma.draws))) ||
+        (!is.null(sm$draws) && nrow(sm$draws)!=length(sigma.draws)) ||
+        (!isTRUE(m1$dqlm.ind) && is.null(m1$samp.gamma)) ||
+        any(!is.finite(sigma.draws)) || any(sigma.draws<=0) ||
+        any(!is.finite(gamma.draws)))) stop("Forecast draws must be finite and aligned")
     n.available = min(length(sigma.draws),length(gamma.draws))
     sigma.draws = sigma.draws[1:n.available]
     gamma.draws = gamma.draws[1:n.available]
@@ -216,20 +245,34 @@ exdqlmForecast = function(start.t,k,m1,fFF=NULL,fGG=NULL,plot=FALSE,add=FALSE,co
     sigma.draws = sigma.draws[draw.index]
     gamma.draws = gamma.draws[draw.index]
 
-    if (joint_path) {
+    if (!is.null(sm)) {
+      # Preserve posterior dependence between terminal state and parameters
+      # in both modes, including when resampling draws with replacement.
       states <- matrix(m1$samp.theta[,TT,draw.index,drop=FALSE],p,n.samp)
       q.fore <- matrix(0,k,n.samp)
+      acc <- matrix(0,p,p)
       for (i in seq_len(k)) {
-        states <- matrix(fGG[,,i],p)%*%states +
-          .scale_root(matrix(innovations[,,i],p))%*%matrix(stats::rnorm(p*n.samp),p)
-        q.fore[i,] <- crossprod(fFF[,i],states)
+        g <- matrix(fGG[,,i],p)
+        states <- g%*%states
+        W <- matrix(innovations[,,i],p)
+        if(joint_path) {
+          states <- states+.scale_root(W)%*%matrix(stats::rnorm(p*n.samp),p)
+          q.fore[i,] <- crossprod(fFF[,i],states)
+        } else {
+          acc <- g%*%acc%*%t(g)+W
+          v <- sum(fFF[,i]*(acc%*%fFF[,i]))
+          q.fore[i,] <- crossprod(fFF[,i],states)+stats::rnorm(n.samp,sd=sqrt(max(0,v)))
+        }
       }
     } else {
       q.fore = sweep(matrix(stats::rnorm(k*n.samp),k,n.samp),1,sqrt(pmax(fQ,0)),"*") + ff
     }
+    obs_scale <- matrix(vapply(seq_len(n.samp),function(j)
+      sigma.draws[j]*.scale_draw(sm,Znew,draw.index[j]),numeric(k)),k,n.samp)
+    .scale_positive(obs_scale)
     samp.fore = vapply(seq_len(n.samp),function(j){
       rexal(k,p0=m1$p0,mu=q.fore[,j],
-            sigma=sigma.draws[j]*.scale_draw(sm,Znew,draw.index[j]), gamma=gamma.draws[j])
+            sigma=obs_scale[,j], gamma=gamma.draws[j])
     }, numeric(k))
     samp.fore = matrix(samp.fore, nrow = k, ncol = n.samp)
   }
@@ -240,8 +283,21 @@ exdqlmForecast = function(start.t,k,m1,fFF=NULL,fGG=NULL,plot=FALSE,add=FALSE,co
     retlist$joint_path <- joint_path
     if(return.draws) {
       retlist$signal_draws <- q.fore
-      retlist$predictive_quantile <- apply(samp.fore,1,stats::quantile,
-                                            probs=m1$p0,type=1,names=FALSE)
+      retlist$draw_index <- draw.index
+      retlist$predictive_method <- predictive_method
+      retlist$predictive_quantile <- if (predictive_method=="empirical") {
+        apply(samp.fore,1,stats::quantile,probs=m1$p0,type=1,names=FALSE)
+      } else {
+        vapply(seq_len(k),function(i) {
+          # Every conditional CDF crosses p0 at its own location. Their
+          # extrema therefore bracket the mixture quantile exactly.
+          limits <- range(q.fore[i,])
+          if (limits[1]==limits[2]) return(limits[1])
+          target <- function(x) mean(vapply(seq_len(n.samp),function(j)
+            pexal(x,m1$p0,q.fore[i,j],obs_scale[i,j],gamma.draws[j]),numeric(1)))-m1$p0
+          stats::uniroot(target,limits,tol=1e-9,check.conv=TRUE)$root
+        },numeric(1))
+      }
     }
   }
   class(retlist) <- "exdqlmForecast"
