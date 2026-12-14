@@ -1,0 +1,79 @@
+Q-DESN ARTICLE SERVER HANDOFF  /  R006  /  14 December 2026
+Antonio de León
+
+Work only in the authorized article checkout AntonioAPDL/Article-Q-DESN---Version-2. This is a migration and validation request. Preserve every historical baseline, production configuration, article source and frozen table while qualifying candidates. Use a new worktree and immutable run IDs. Do not modify the package to imitate old article conventions. Prefer the current main formal names, argument order and formatting. Put schema detection and type-8 extraction in one article-local adapter. Avoid broad reruns until the decision ledger is complete.
+
+Dependency
+  Repository    https://github.com/AntonioAPDL/exdqlm.git
+  Branch        feature/exdqlm-scale-calibration-vnext
+  Main API      e51045a4324901cced27ca2aaa22569afbc8e0e6
+  R005 code     c493ad0acef0392b08d38819489ccebcb3aa7d57
+  R005 tip      419cb7f2f138f3dcfe4c50006ab4db404a4d7f2b
+  R006 code     a87be95376353df61be44d039b65d365738c4466
+
+A later evidence or handoff commit can be the branch tip. Verify its diff. The package version string alone cannot identify R006. Use the immutable code commit for computation and the reviewed tip for development checks. The final evidence includes R006_MIGRATION.md, R006_FIT_ACTIONS.csv and article_smoke.R. Read all three before connecting production inputs.
+
+1  Reproduce the build first, including on the server's R 4.6.0
+
+Run in a new directory. Set HIST to the extracted exdqlm_validation_acd965b/evidence directory and AUDIT to the extracted corrected evidence root. Keep the file names in both archives intact.
+
+  set -euo pipefail
+  ROOT="$PWD"
+  PIN=a87be95376353df61be44d039b65d365738c4466
+  BRANCH=feature/exdqlm-scale-calibration-vnext
+  git clone -b "$BRANCH" https://github.com/AntonioAPDL/exdqlm.git package
+  cd package
+  TIP=$(git rev-parse HEAD)
+  git merge-base --is-ancestor "$PIN" "$TIP"
+  git diff --exit-code "$PIN" "$TIP" -- R src inst man tests vignettes DESCRIPTION NAMESPACE
+  git worktree add --detach "$ROOT/pin" "$PIN"
+  mkdir -p "$ROOT/lib" "$ROOT/run"
+  export R_LIBS_USER="$ROOT/lib${R_LIBS_USER:+:$R_LIBS_USER}"
+  export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+  R CMD INSTALL --preclean --install-tests -l "$ROOT/lib" "$ROOT/pin"
+  Rscript --vanilla -e 'library(exdqlm); print(find.package("exdqlm")); sessionInfo()'
+  sha256sum "$ROOT"/lib/exdqlm/libs/*.so
+  for i in 0 1 2 3 4; do Rscript --vanilla scripts/development/extended.R "$i" > "$ROOT/run/test-$i.log" 2>&1; done
+  Rscript --vanilla scripts/development/verify_evidence.R "$HIST"
+  Rscript --vanilla "$AUDIT/article_smoke.R"
+  (cd "$ROOT/run" && for f in check_patch_equivalent check_vb_equivalent routes; do Rscript --vanilla "$AUDIT/$f.R"; done)
+  (cd "$ROOT/run" && R CMD build "$ROOT/pin" && R CMD check exdqlm_*.tar.gz)
+
+Inspect logs. Install dependencies separately as necessary. Do not bind the R 4.5 binary to R 4.6. Recreate the legacy fixture on the server using main if exact random streams differ across platforms. The strict legacy comparison against main is intentionally not a universal invariant after the GIG repairs. On the same platform run the tip's scripts/development/validation.sh with a fresh output path, historical evidence directory, quick and 1. Preserve old and new discrepancies. Never rename a failed diagnostic to a pass.
+
+2  Audit the caller graph and select the minimum rerun
+
+Start with application/R/ and the matching tests and drivers. Search for calls to exdqlmLDVB, exdqlmISVB, exdqlmMCMC, exdqlmTransfer*, exalStatic*, forecast, copied native functions, gammasig.out, qsiggam, theta.out and vb_init_fit. Inspect at least the following if present
+
+  joint_qdesn_shared_backbone_quantile_fit.R
+  joint_qdesn_recursive_mean_design.R
+  joint_qdesn_recursive_predictive_mixture.R
+  joint_qdesn_mq1300_review.R
+  joint_qdesn_recursive_dgp_oracle.R
+  joint_qdesn_dgp_integrated_acrps.R
+
+The archived projection is 13e6e026c040741bf4f5c40a6fe459123c3fa3a3. The research closeout is cbaef58c293e5ad0d8fc9af1377b9e8defc078ef. Check actual server HEAD and later work before deciding scope. Preserve four model IDs across VB and MCMC. Trace selection timing and the normal-bridge override. Resolve manuscript and supplement retention discrepancies from dated sources. Keep historical evidence descriptive if provenance is missing.
+
+Produce one manifest row for each scenario × replicate × model × level/group × inference method × origin × chain. Include hashes of data, target, transforms, features and fitted object, actual callable and source pin, model class, posterior coupling, objective power, fixed parameters, prior, init flags, executed kernel and global jump counts, retained iterations, repairs, diagnostics, reporting convention and derived artifacts. Classify using R006_FIT_ACTIONS.csv. Use the highest required action among applicable rows and invalidate dependent results only. Save reasons and counts. A suspect chain that influenced model selection invalidates the dependent decision even if that chain was later excluded.
+
+3  Independent MQ repair is a prerequisite
+
+The joint multi-quantile implementation has its own transition. Audit the complete augmented log density against a direct product or specified powered likelihood. Keep every shape-dependent normalizer and each prior once. Include the appropriate Jacobian only in transformed coordinates. Integrate only free scales over their actual conditional laws. For collapsed updates draw the scale given the newly committed shape before another dependent update. For fixed scale evaluate the shape likelihood at that scale. Verify the AL reduction, fixed coordinates, extreme shape and near-zero limits, and whether powering applies before or after augmentation. Verify invariance with independent conditional integration and small simulated targets. Do not import single-level sufficient statistics unchanged into a coupled or tempered model. Preserve the original as a quarantined comparator.
+
+4  Warm starts, joint forecasts and diagnostics
+
+Use dynamic dqlm.ind and static al.ind. Use legacy NULL for replay. Request explicit exal_scale() only in a named arm. Match discounting or fixed Q deliberately. The migration guide has tested examples. Never pass both a prefit and controls, including controls nested in mcmc_control. Require coherent state dimensions, exact prefixes and checked variational diagnostics. Use multiple starts and independent MCMC seeds. Retain one cold chain. Start with four chains and assess rank-normalized split R-hat below 1.01, bulk ESS above 1,000, tail ESS above 400 and mean MCSE below 2% of posterior SD for key estimands. Increase draws based on the actual estimand. Inspect traces, shape/scale association, local-global mixing, pointwise tail functionals, path summaries, scores and between-chain rankings. Preserve negative screens even when predictive loss looks good.
+
+The archived audit flagged all 32 tested MCMC cells on maximum quantile-functional R-hat and nine on score R-hat. Recompute from full chains and prioritize the affected estimands. Do not infer that every raw fit is wrong. Do not infer convergence from acceptable averages.
+
+Before a full fit, reproduce the recursive forecasting operator with the pinned functions, issued-record schema, ordering, interpolation, fixed seeds and common uniforms. Run scripts/development/v11_desn.R with the archived DESN directory and a new output directory. Supply an actual issued-input RDS as the optional third argument for server replay. The synthetic fixture alone cannot certify historical article results. Verify draw-index coupling, ordered grid inversion, path propagation and type-8 quantiles. The historical design used 1,300 fit observations, 33 origins, 30 leads, 126 retained parameter rows, 16 paths per row and 32 stratified reporting uniforms per path. Confirm against the actual active protocol. Avoid a mean-grid shortcut. For recursive uncertainty maintain an entire joint draw and its state through the path. Draw independent parameters across levels only if that is the intended posterior.
+
+5  Keep methodological additions separate
+
+Start with the intended historical prior. A ridge diagnostic is a new comparator if the article uses normalized RHS. Product-Gaussian RHS remains experimental. Keep raw fits and raw predictions permanently runnable. Compare AL and exAL at constant and varying scale with the same design, priors, training budgets, origins and innovations. Evaluate raw, global, standardized and risk-weighted forecasts. Separate the effect of scale, the raw shape change and correction. Report total and excess pinball loss, calibrated hits by regime, conditional errors, crossing and paired intervals over independent histories. Do not advertise a fixed fraction attributable to scale.
+
+For each origin use only released errors. One-step transition corrections precede recursion. Output corrections apply to frozen issued forecasts by lead. Keep those arms distinct. Use an independent validation split for any hybrid. Empirical probability recalibration is a separate model. Do not reinterpret shifted signals as posterior draws. Keep raw posterior uncertainty, weighted-estimator uncertainty and future-response uncertainty distinct. Use paired masses, actual refits, dependence-aware block sensitivity and effective block counts. With drift, a historical mixture and a last-origin target can have very different coverage.
+
+6  Return before full regeneration
+
+Return the source and build pins, full server test logs, caller map, before/after fixture parity, cell-level decision ledger, invalidation counts, chain diagnostics and paired pilot estimates. Keep every incomplete or failed cell visible. Require the separate joint-kernel review, exact model compatibility and adequate precision before promoting article results. Preserve existing article output until those checks pass.

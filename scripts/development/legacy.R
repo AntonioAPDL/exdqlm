@@ -14,5 +14,12 @@ v <- list(a$samp.beta,b$samp.beta,b$samp.gamma,b$samp.sigma,d$samp.theta,p$ff,p$
 if(args[1]=="write") saveRDS(v,args[2]) else {
   z <- readRDS(args[2])
   print(mapply(identical,v,z))
-  stopifnot(identical(v,z))
+  if (args[1] == "r006") {
+    # R006 changes the GIG stream. Later RNG positions cannot be compared
+    # across kernels. Keep exact checks upstream and on analytic forecasts.
+    stopifnot(identical(lapply(v,dim),lapply(z,dim)),
+              identical(lengths(v),lengths(z)),
+              all(vapply(v,function(a) all(is.finite(a)),logical(1))),
+              all(v[[4]]>0),identical(v[c(1,6,7)],z[c(1,6,7)]))
+  } else stopifnot(identical(v,z))
 }

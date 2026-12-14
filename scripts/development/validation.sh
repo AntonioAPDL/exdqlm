@@ -18,7 +18,9 @@ run() { printf '\n%s  %s\n' "$(date -u +%FT%TZ)" "$*"; Rscript --vanilla "$s/$1.
 Rscript --vanilla -e 'library(exdqlm); stopifnot(as.character(packageVersion("exdqlm"))=="1.1.2.9000");print(find.package("exdqlm"));sessionInfo()'
 if git rev-parse --is-inside-work-tree 2>/dev/null; then git log -1 --oneline; fi
 run api compare "$src/V11/main.rds" "$out/V11/api.csv"
-run legacy compare "$src/V11/legacy-main.rds"
+run legacy r006 "$src/V11/legacy-main.rds"
+run legacy write "$out/V11/r006.rds"
+run legacy compare "$out/V11/r006.rds"
 run v01_identities "$out/V01/identities.csv"
 run v02_grid "$out/V02"
 python3 "$s/v02_convolution.py" "$out/V02"

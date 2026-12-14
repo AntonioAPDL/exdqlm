@@ -65,3 +65,24 @@ or resimulate balanced counts before using exal_path_quantiles.
 ## December simulation validation
 
 See [VALIDATION.md](VALIDATION.md) for the V01–V11 execution commands, evidence checks and limits on interpretation. The [target ledger](v01_targets.md) documents the dispatch and likelihood for each model.
+
+## R006 qualification
+
+Start with R006_MIGRATION.md and R006_FIT_ACTIONS.csv. The R006 implementation
+pin supersedes the earlier handoff for new runs. No public signatures changed
+from R005. Do not use the older claims of exact legacy RNG parity for R006.
+The GIG change affects the random stream. The original strict comparison remains
+available. The updated validation runner separately checks the common
+deterministic outputs and the exact seeded rerun within the new build.
+Run each of the following from a fresh evidence directory with an installed
+package. These are independent regression equivalents, not copies of an older
+maintainer suite.
+
+    Rscript /path/to/scripts/development/check_patch_equivalent.R
+    Rscript /path/to/scripts/development/check_vb_equivalent.R
+    Rscript /path/to/scripts/development/routes.R
+    Rscript /path/to/scripts/development/article_smoke.R
+
+The fixed-coordinate and GIG fixes, ISVB determinant, covariance orientation and
+global MH proposal changes are correctness repairs. Prior changes, calibration,
+varying scale and weighted refits are optional research choices. Keep raw outputs.
