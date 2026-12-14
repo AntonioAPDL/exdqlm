@@ -1,4 +1,4 @@
-# Rscript cpp_stress.R destination [quick|standard|extended]
+# Rscript cpp_stress.R destination [quick|standard|extended] [max_iter]
 # Nearly deterministic tests at extreme scales and quantile levels.
 # No model-ranking claims are made from these short runs.
 suppressPackageStartupMessages(library(exdqlm))
@@ -6,6 +6,7 @@ args <- commandArgs(TRUE)
 dest <- if(length(args)) args[1] else "cpp"
 mode <- if(length(args)>1) args[2] else "standard"
 stopifnot(mode %in% c("quick","standard","extended"))
+max_iter <- if(length(args)>2L) as.integer(args[3L]) else if(mode=="quick") 25L else 500L
 dir.create(dest,showWarnings=FALSE,recursive=TRUE)
 options(exdqlm.scale_backend="cpp")
 stopifnot(exdqlm:::.scale_backend()=="cpp")
@@ -31,7 +32,7 @@ for(i in seq_len(nrow(cases))) {
     # Test both a fixed shape and the integrated shape grid.
     a <- exalStaticLDVB(y,X,tau,scale_model=exal_scale("known",offset=r,nodes=24),
                         al.ind=al,a_sigma=2,b_sigma=unit,V0=diag(4*unit^2,2),
-                        max_iter=25,n.samp=3,verbose=FALSE)
+                        max_iter=max_iter,n.samp=3,verbose=FALSE)
     b <- exalStaticMCMC(y,X,tau,scale_model=exal_scale("known",offset=r),
                         fixed_gamma=if(al) 0 else g, fixed_sigma=unit,
                         V0=diag(4*unit^2,2),n.burn=2,n.mcmc=5,verbose=FALSE)
