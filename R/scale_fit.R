@@ -82,17 +82,27 @@
     if(!is.null(sm$node_tol) && (is.null(gfix) || link=="affine")) {
       # Refit from the same start to distinguish grid drift from extra iterations.
       moments <- function(a) c(a$b,a$V,a$d,a$C,a$s,a$g,unlist(a$xi),a$theta$sm,a$theta$sC)
+      location <- function(a) if (is.null(dyn)) drop(X %*% a$b) else a$theta$signal
+      response_sd <- stats::sd(y, na.rm=TRUE)
+      if (!is.finite(response_sd) || response_sd <= 0) response_sd <- 1
       repeat {
+        prev_ok <- isTRUE(fit$converged) && support_size(fit) >= 2
+        prev_signal <- location(fit)
+        prev_g <- fit$g
         prev <- moments(fit)
         prev_sd <- spread(fit)
         sm$nodes <- min(sm$max_nodes,2*sm$nodes)
         args$sm <- sm
         fit <- do.call(.scale_vb,c(args,list(maxit=maxit,tol=tol)))
-        err <- max(abs(moments(fit)-prev)/(1+abs(prev)),abs(spread(fit)-prev_sd))
-        refinement <- rbind(refinement,data.frame(nodes=sm$nodes,error=err,iter=fit$iter,node_ess=support_size(fit)))
-        if((err <= sm$node_tol && support_size(fit)>=2) || sm$nodes>=sm$max_nodes) break
+        g_shift <- if (is.null(gfix)) abs(fit$g-prev_g)/exp(spread(fit)[1]) else 0
+        signal_shift <- max(abs(location(fit)-prev_signal))/response_sd
+        err <- max(abs(moments(fit)-prev)/(1+abs(prev)),abs(spread(fit)-prev_sd),
+                   g_shift,signal_shift)
+        refinement <- rbind(refinement,data.frame(nodes=sm$nodes,error=err,iter=fit$iter,node_ess=support_size(fit),
+          previous_resolved=prev_ok,shape_shift_sd=g_shift,readout_shift_sd=signal_shift))
+        if((prev_ok && err <= sm$node_tol && support_size(fit)>=2) || sm$nodes>=sm$max_nodes) break
       }
-      if(err>sm$node_tol || support_size(fit)<2) fit$converged <- FALSE
+      if(!prev_ok || err>sm$node_tol || support_size(fit)<2) fit$converged <- FALSE
     }
     if(!vb) {
       args$init <- utils::modifyList(list(beta=fit$b,delta=fit$d,sigma=fit$s,gamma=fit$g),
@@ -112,11 +122,11 @@
                          structured=list(grid=data.frame(gamma=fit$grid,weight=fit$weights,
                            k=fit$k,chi=fit$chi,psi=fit$psi)))
     out$diagnostics <- list(elbo=fit$bound,change=fit$change,
-                            objective=if((pr$type=="rhs" && !identical(pr$controls$rhs_vb,"gaussian")) || (!is.null(dyn) && is.null(dyn$Q)))
+                            objective=if((pr$type=="rhs" && identical(pr$controls$rhs_vb,"laplace_delta")) || (!is.null(dyn) && is.null(dyn$Q)))
                               "proxy" else "quadrature", nodes=sm$nodes)
     out$diagnostics$refinement <- refinement
     out$diagnostics$grid_warning <- support_size(fit)<2 ||
-      (!is.null(refinement) && err>sm$node_tol)
+      (!is.null(refinement) && (!prev_ok || err>sm$node_tol))
     if(verbose && out$diagnostics$grid_warning)
       message("Under-resolved quadrature. Increase nodes or enable node_tol with larger max_nodes.")
     out$diagnostics$spd_repairs <- fit$spd_repairs

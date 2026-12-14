@@ -67,6 +67,16 @@
   key
 }
 
+.scale_check_uq_fit <- function(fit, label) {
+  if (identical(fit$converged,FALSE)) stop(label, " did not converge")
+  if (isTRUE(fit$diagnostics$grid_warning)) stop(label, " has unresolved quadrature")
+  if (isTRUE(fit$diagnostics$scale_stalled)) stop(label, " has a stalled scale update")
+  if (isTRUE(fit$beta_prior$summary$collapse_flag) ||
+      isTRUE(fit$beta_prior$summary$scale_boundary) ||
+      isTRUE(fit$beta_prior$summary$stalled)) stop(label, " has unresolved shrinkage")
+  invisible(TRUE)
+}
+
 .scale_refit <- function(fit,w,refit) {
   if(!is.null(refit)) {
     b <- refit(w)
@@ -85,7 +95,7 @@
     args$W <- w
     b <- do.call(.scale_fit,args)
   }
-  if(identical(b$converged,FALSE)) stop("Variational refit did not converge")
+  .scale_check_uq_fit(b, "Variational refit")
   b
 }
 
@@ -140,6 +150,7 @@
 #'   held-out data. It should be generated independently of the fitting masses.
 #' @details Masses and replicate-specific seeds are generated in the parent.
 #'   With a seed, scheduling and resume order leave the estimates unchanged.
+#'   Unresolved grid and shrinkage flags block paired inference.
 #'   Any failed replicate stops inference. The exalRefitError condition records
 #'   its index, seed and masses. Re-run with the same checkpoint to recompute
 #'   missing entries. The mean_mcse field describes simulation error of the
@@ -199,7 +210,7 @@ exal_uncertainty <- function(object,B=399L,newdata=NULL,future_scale=NULL,
   } else {
     if(!is.null(block_length)) stop("Unordered paired refits are static only")
     a <- object$fit
-    if(identical(a$converged,FALSE)) stop("Base fit did not converge")
+    .scale_check_uq_fit(a, "Base fit")
     if(any(a$case_weights!=1)) stop("Paired bootstrap requires a unit-mass training sample")
     N <- length(a$y)
     if(!N) stop("Training rows required for paired inference")
@@ -216,7 +227,7 @@ exal_uncertainty <- function(object,B=399L,newdata=NULL,future_scale=NULL,
   seeds <- sample.int(.Machine$integer.max,B,replace=FALSE)
   key <- NULL
   if(!is.null(checkpoint)) {
-    key <- .scale_checkpoint(checkpoint, list(schema=1L, object=object,
+    key <- .scale_checkpoint(checkpoint, list(schema=2L, object=object,
       newdata=newdata, future_scale=future_scale, monotone=monotone, weights=weights,
       split=split_w, seeds=seeds, block_length=block_length, rng=RNGkind(),
       backend=getOption("exdqlm.scale_backend","auto"), r=R.version.string))

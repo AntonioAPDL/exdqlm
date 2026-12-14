@@ -2,7 +2,9 @@
 # exalStaticLDVB arguments, excluding beta_prior. This helper explicitly
 # requests the Gaussian log-scale approximation to the normalized RHS.
 # Retain every attempt. Never select among starts using final test outcomes.
-v05_multistart <- function(args, starts=c(.05,1), signal_tolerance) {
+v05_multistart <- function(args, starts=c(.05,1), signal_tolerance,
+                           approximation=c("gaussian","product_gaussian")) {
+  approximation <- match.arg(approximation)
   stopifnot(is.list(args),!is.null(args$scale_model),length(starts)>=2,
             is.numeric(starts),all(is.finite(starts)),all(starts>0),!anyDuplicated(starts),
             length(signal_tolerance)==1L,is.finite(signal_tolerance),signal_tolerance>0)
@@ -12,7 +14,7 @@ v05_multistart <- function(args, starts=c(.05,1), signal_tolerance) {
   args$beta_prior <- "rhs"
   fits <- lapply(starts,function(tau) {
     a <- args
-    a$beta_prior_controls <- c(a$beta_prior_controls,list(rhs_vb="gaussian",init_tau=tau))
+    a$beta_prior_controls <- c(a$beta_prior_controls,list(rhs_vb=approximation,init_tau=tau))
     tryCatch(do.call(exdqlm::exalStaticLDVB,a),error=identity)
   })
   tab <- do.call(rbind,lapply(seq_along(fits),function(i) {
@@ -23,7 +25,7 @@ v05_multistart <- function(args, starts=c(.05,1), signal_tolerance) {
     ok <- isTRUE(f$converged) && is.finite(value) &&
       identical(f$diagnostics$objective,"quadrature") &&
       !isTRUE(f$diagnostics$grid_warning) && !isTRUE(f$diagnostics$scale_stalled) &&
-      !isTRUE(f$beta_prior$summary$collapse_flag) && !length(f$diagnostics$spd_repairs)
+      !isTRUE(f$beta_prior$summary$collapse_flag) && !isTRUE(f$beta_prior$summary$stalled) && !length(f$diagnostics$spd_repairs)
     data.frame(start=starts[i],admissible=ok,objective=value,tau=f$beta_prior$summary$tau,error="")
   }))
   accepted <- which(tab$admissible)

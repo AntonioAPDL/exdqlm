@@ -2,6 +2,10 @@
 
 ## Development preview
 
+- Add opt-in normalized RHS product-coordinate Gaussian updates and a
+  multistart diagnostic. Check grid drift in shape and readout SD units.
+  Reject flagged paired refits and invalidate earlier bootstrap checkpoints.
+
 - Stabilize exAL boundary probabilities, left-truncated Gaussian tails and
   singular Gaussian draws. Extreme rejection draws may change RNG usage.
 - Guard normalized RHS scale saturation and include updated shrinkage factors

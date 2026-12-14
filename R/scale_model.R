@@ -17,7 +17,9 @@
 #' @param node_tol Optional positive tolerance for successive fits at doubled
 #'   quadrature resolutions. Checks changes in fitted moments and the log
 #'   standard deviations of the shape and affine factors. NULL uses a fixed
-#'   grid. Inspect diagnostics$grid_warning even after numerical convergence.
+#'   grid. Adaptive fits require two resolved grids and also check changes
+#'   in shape mean and fitted readout in posterior and response SD units,
+#'   respectively. Inspect diagnostics$grid_warning even after numerical convergence.
 #'   Fewer than two effective nodes trigger a warning flag. Passing this
 #'   heuristic alone cannot certify integration accuracy.
 #' @param max_nodes Upper bound per branch. With adaptation enabled,

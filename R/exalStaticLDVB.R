@@ -914,7 +914,9 @@
 #' @param beta_prior_controls Optional list of prior-specific controls.
 #'   In the normalized RHS model, rhs_vb = "gaussian" selects a Gaussian
 #'   log-scale approximation with quadrature instead of the default
-#'   "laplace_delta". For
+#'   "laplace_delta". The optional "product_gaussian" also optimizes the global
+#'   log mean at fixed local-global log products using the same Gaussian objective.
+#'   Check multiple starts before using either Gaussian approximation. For
 #'   RHS-family priors (that is, when \code{beta_prior} is \code{"rhs"} or
 #'   \code{"rhs_ns"}), supported keys include:
 #'   \code{tau0}, \code{nu}, \code{s} or \code{s2}, \code{shrink_intercept},

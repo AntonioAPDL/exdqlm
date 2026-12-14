@@ -76,7 +76,7 @@
   if (has_s && (!is.numeric(ctrl$s) || length(ctrl$s) != 1L ||
                !is.finite(ctrl$s) || ctrl$s <= 0)) stop("Slab scale s must be positive.")
   ctrl$rhs_vb <- match.arg(.static_prior_or(ctrl$rhs_vb, "laplace_delta"),
-                           c("laplace_delta", "gaussian"))
+                           c("laplace_delta", "gaussian", "product_gaussian"))
   if (prior_type == "rhs_ns" && ctrl$rhs_vb != "laplace_delta")
     stop("rhs_vb is only available for the normalized RHS.")
   s_val <- if (has_s) as.numeric(ctrl$s)[1] else NA_real_
@@ -493,7 +493,7 @@
   if (length(lam0) != p) stop("beta_prior_controls$init_lambda must be scalar or length p.")
   tau0 <- as.numeric(ctrl$init_tau)[1]
   c20 <- if (!is.null(ctrl$init_c2)) ctrl$init_c2 else ctrl$s2
-  var_init <- rep(if (identical(ctrl$rhs_vb, "gaussian")) 0.1 else ctrl$var_floor, p + 2L)
+  var_init <- rep(if (ctrl$rhs_vb %in% c("gaussian", "product_gaussian")) 0.1 else ctrl$var_floor, p + 2L)
   if (!is.null(ctrl$zeta2_fixed)) var_init[p + 2L] <- 0
   list(
     p = p,
@@ -549,7 +549,7 @@
     v_sum <- pmax(0, diag(Sigma_full)[j] + Sigma_full[p + 1L, p + 1L] +
                     2*Sigma_full[j, p + 1L])
     logt <- -2*(mu_lam[j] + mu_tau)
-    if (identical(ctrl$rhs_vb, "gaussian")) {
+    if (ctrl$rhs_vb %in% c("gaussian", "product_gaussian")) {
       prec[j] <- exp(logt + 2*v_sum) + exp(-mu_c + var_kap/2)
     } else {
       t_hat <- .static_rhs_safe_exp(logt)
@@ -759,7 +759,7 @@
   sched <- .static_rhs_vb_schedule(state, ctrl, iter_now)
   tau_updated <- FALSE
 
-  if (identical(ctrl$rhs_vb, "gaussian")) {
+  if (ctrl$rhs_vb %in% c("gaussian", "product_gaussian")) {
     if (isTRUE(sched$do_update)) {
       state <- .static_rhs_gaussian_update(state, beta2, ctrl, sched)
       eta_lam <- state$eta_lambda_hat
@@ -851,7 +851,7 @@
   intercept <- if (ctrl$shrink_intercept) 0 else
     (log(ctrl$intercept_prec/(2*pi)) - ctrl$intercept_prec * beta2[1])/2
   if (!length(idx)) return(intercept)
-  if (identical(ctrl$rhs_vb, "gaussian")) {
+  if (ctrl$rhs_vb %in% c("gaussian", "product_gaussian")) {
     z <- .static_rhs_gaussian_params(state, ctrl)
     return(intercept + .static_rhs_gaussian_eval(z$m, z$S, beta2[idx], ctrl, FALSE)$value)
   }
@@ -1925,6 +1925,37 @@
         state$gaussian_stalled <- TRUE
         break
       }
+    }
+  }
+  # At fixed log products u_j = log(tau) + log(lambda_j), only the
+  # transformed half-Cauchy terms depend on the global mean. This
+  # determinant-one change leaves the full Gaussian entropy unchanged.
+  if (identical(ctrl$rhs_vb, "product_gaussian") && !sched$tau_warmup &&
+      !sched$update_tau_only && !state$gaussian_stalled) {
+    j <- seq_len(it)
+    direction <- c(rep(-1, it-1L), 1)
+    scales <- c(rep(0, it-1L), log(ctrl$tau0))
+    variance <- 4 * diag(S)[j]
+    for (step in seq_len(8L)) {
+      x <- m[j] - scales
+      half <- .static_rhs_softplus(2*x, variance, TRUE)
+      grad <- sum(direction * (1 - 2*half$dm))
+      if (abs(grad) <= 1e-9) break
+      # Bound the trial displacement. Backtracking uses the actual
+      # quadrature objective, also when its curvature is very small.
+      delta <- max(-2, min(2, grad/max(8*sum(half$dv), 1e-12)))
+      value <- sum(x-half$value)
+      repeat {
+        trial <- x + delta*direction
+        next_value <- sum(trial-.static_rhs_softplus(2*trial, variance, FALSE)$value)
+        if (is.finite(next_value) && next_value >= value) {
+          m[j] <- trial + scales
+          break
+        }
+        delta <- delta/2
+        if (abs(delta) < 1e-12) break
+      }
+      if (abs(delta) < 1e-10) break
     }
   }
   state$eta_lambda_hat[z$i] <- m[seq_along(b)]

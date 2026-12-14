@@ -69,6 +69,7 @@ recalibration uncertainty, not inference on a latent state.
 \details{
 Masses and replicate-specific seeds are generated in the parent.
 With a seed, scheduling and resume order leave the estimates unchanged.
+Unresolved grid and shrinkage flags block paired inference.
 Any failed replicate stops inference. The exalRefitError condition records
 its index, seed and masses. Re-run with the same checkpoint to recompute
 missing entries. The mean_mcse field describes simulation error of the

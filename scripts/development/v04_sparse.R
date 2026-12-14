@@ -52,7 +52,7 @@ sparse <- function(f) {
     inv <- E(c(-2,-2,0),exp)+E(c(0,0,-1),exp)
     prior+(logprec-log(2*pi)-b2[2]*inv)/2
   }
-  if(ctl$rhs_vb=="gaussian") return(base+normalH(V)+val(m,V))
+  if(ctl$rhs_vb %in% c("gaussian","product_gaussian")) return(base+normalH(V)+val(m,V))
   zero <- V*0
   h <- numDeriv::hessian(function(x)val(x,zero),m)
   base+normalH(V)+val(m,zero)+sum(h*V)/2
@@ -62,11 +62,13 @@ x <- seq(-1,1,length.out=14)
 X <- cbind(1,x)
 y <- .5+2*x+exp(.3*x)*rnorm(14)
 rows <- list()
-for (family in c("rhs_ns","gaussian","proxy")) for (fixed in c(TRUE,FALSE))
+families <- c("rhs_ns","gaussian","proxy")
+if ("product" %in% commandArgs(TRUE)[-1]) families <- c(families,"product_gaussian")
+for (family in families) for (fixed in c(TRUE,FALSE))
   for (weighted in c(FALSE,TRUE)) for (al in c(FALSE,TRUE)) {
     spec <- exal_scale("log",Z=cbind(x),nodes=20)
     ctl <- list(tau0=.8,freeze_tau_iters=0,zeta2_fixed=if(fixed)1.5,warn_on_collapse=FALSE)
-    if(family=="gaussian") ctl$rhs_vb <- "gaussian"
+    if(family %in% c("gaussian","product_gaussian")) ctl$rhs_vb <- family
     f <- exalStaticLDVB(y,X,.35,al.ind=al,scale_model=spec,
        beta_prior=if(family=="rhs_ns") family else "rhs",beta_prior_controls=ctl,
        case_weights=if(weighted)seq(.3,1.7,length.out=14),a_sigma=2,b_sigma=1,
@@ -81,4 +83,4 @@ for (family in c("rhs_ns","gaussian","proxy")) for (fixed in c(TRUE,FALSE))
   }
 z <- do.call(rbind,rows)
 print(aggregate(abs(gap)~family,z,max))
-stopifnot(nrow(z)==24,all(is.finite(z$gap)),all(z$objective[z$family=="proxy"]=="proxy"))
+stopifnot(nrow(z)==8*length(families),all(is.finite(z$gap)),all(z$objective[z$family=="proxy"]=="proxy"))
