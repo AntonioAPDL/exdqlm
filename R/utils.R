@@ -595,13 +595,15 @@ check_logics = function(gam.init,sig.init,fix.gamma,fix.sigma,dqlm.ind){
   retval$gam.init = gam.init
   retval$fix.gamma = fix.gamma
   retval$dqlm.ind = dqlm.ind
+  if (fix.sigma && (length(sig.init) != 1L || !is.finite(sig.init) || sig.init <= 0))
+    stop("when fix.sigma = TRUE, sig.init must be specified and positive")
   if(dqlm.ind){
-    if(gam.init!=0 | !fix.gamma){
+    if(is.na(gam.init) || gam.init!=0 || !fix.gamma){
       retval$gam.init <- gam.init <- 0
       retval$fix.gamma <- fix.gamma <- TRUE
     }
   }else{
-    if(gam.init==0 && fix.gamma==TRUE){
+    if(isTRUE(gam.init == 0) && fix.gamma){
       retval$dqlm.ind = TRUE
     }
   }
@@ -1443,7 +1445,7 @@ check_ts = function(dat){
       chol_t <- eig$vectors %*% diag(sqrt(vals), p) %*% t(eig$vectors)
     }
     Z <- matrix(stats::rnorm(p * ns), nrow = p, ncol = ns)
-    samp.theta[, t, ] <- mu_t + chol_t %*% Z
+    samp.theta[, t, ] <- mu_t + crossprod(chol_t, Z)
   }
 
   # Posterior predictive draws at gamma = 0 (AL model).

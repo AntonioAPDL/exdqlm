@@ -465,7 +465,7 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
   bounds = .gamma_bounds(p0)
   L = bounds["L"]; U = bounds["U"]
   if(!is.na(gam.init)){
-    if(gam.init < L | gam.init > U){
+    if(gam.init <= L | gam.init >= U){
       stop(sprintf("gam.init must be between %s and %s for %s quantile",round(L,3),round(U,3),p0))
     }
   }
@@ -483,6 +483,9 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
     }
   }
   PriorSigmaDens<-function(sigma){ LaplacesDemon::dinvgamma(sigma,shape=PriorSigma$a_sig,scale=PriorSigma$b_sig)  }
+  if (!all(vapply(PriorSigma[c("a_sig", "b_sig")], function(x)
+      is.numeric(x) && length(x) == 1L && is.finite(x) && x > 0, logical(1))))
+    stop("PriorSigma requires positive finite shape and rate")
   # gamma ~ truncated student t on L,U
   PriorGamma <- .normalize_gamma_prior_trunc_t(PriorGamma)
   PriorGammaDens <- function(gamma) {
@@ -721,8 +724,12 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
     cursam.Ut <- vb.out$vts.out$E.uts
     cursam.theta <- vb.out$theta.out$sm
   }else{
-    cursam.sigma <- m_sigma
-    cursam.Ut <- rep(1/m_sigma,TT)
+    # The default IG prior has mean one. Use its mode if the mean is undefined.
+    a <- PriorSigma$a_sig
+    b <- PriorSigma$b_sig
+    cursam.sigma <- if (!is.na(sig.init)) sig.init else if (a > 1) b/(a-1) else b/(a+1)
+    if (!is.finite(cursam.sigma) || cursam.sigma <= 0) stop("Invalid initial scale")
+    cursam.Ut <- rep(1/cursam.sigma,TT)
     cursam.theta <- matrix(m0,p,TT)
   }
 

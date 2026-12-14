@@ -144,17 +144,7 @@
     if (alpha <= 0) return(NA_real_)
     return(log(chi / 2) - digamma(alpha))
   }
-  if (abs(k) >= 500 || sqrt(chi)*sqrt(psi) >= 500)
-    return(.exal_centered_logmom(k, chi, psi, FALSE))
-  z <- sqrt(chi * psi)
-  h <- 1e-5
-  logK <- function(nu) {
-    val <- suppressWarnings(besselK(z, nu = nu, expon.scaled = TRUE))
-    if (!is.finite(val)) return(.exal_gig_log_integral(nu, chi, psi) -
-                                 log(2) - nu/2 * (log(chi) - log(psi)))
-    log(val) - z
-  }
-  0.5 * (log(chi) - log(psi)) + (logK(k + h) - logK(k - h)) / (2 * h)
+  .exal_centered_logmom(k, chi, psi, FALSE)
 }
 
 .exal_gig_varlog <- function(k, chi, psi, eps = 1e-12) {
@@ -169,18 +159,7 @@
     if (alpha <= 0) return(NA_real_)
     return(psigamma(alpha, deriv = 1L))
   }
-  if (abs(k) >= 500 || sqrt(chi)*sqrt(psi) >= 500)
-    return(.exal_centered_logmom(k, chi, psi, TRUE))
-  z <- sqrt(chi * psi)
-  h <- 1e-4
-  logK <- function(nu) {
-    val <- suppressWarnings(besselK(z, nu = nu, expon.scaled = TRUE))
-    if (!is.finite(val)) return(.exal_gig_log_integral(nu, chi, psi) -
-                                 log(2) - nu/2 * (log(chi) - log(psi)))
-    log(val) - z
-  }
-  out <- (logK(k + h) - 2 * logK(k) + logK(k - h)) / (h^2)
-  if (is.finite(out) && out >= 0) out else NA_real_
+  .exal_centered_logmom(k, chi, psi, TRUE)
 }
 
 .exal_gig_entropy_one <- function(k, chi, psi, E_inv, E_x, E_log, eps = 1e-12) {
@@ -236,7 +215,8 @@
                                              grid_size = 61L,
                                              span_sd = 6,
                                              min_sd = 0.05,
-                                             max_sd = 3) {
+                                             max_sd = 3,
+                                             fixed_gamma = NULL, fixed_sigma = NULL) {
   L <- as.numeric(bounds[1L])
   U <- as.numeric(bounds[2L])
   grid_size <- suppressWarnings(as.integer(grid_size)[1L])
@@ -249,60 +229,74 @@
   max_sd <- as.numeric(max_sd)[1L]
   if (!is.finite(max_sd) || max_sd < min_sd) max_sd <- max(3, min_sd)
 
-  log_eta <- function(e) .exal_sigmagam_collapsed_log_eta(
+  # A fixed scale must stay inside the expected log likelihood.
+  if (!is.null(fixed_sigma)) {
+    log_eta <- function(e) {
+      g <- .exal_gamma_from_eta(e, L, U, eps = logit_eps)
+      t <- .exal_sigmagam_terms(g, stats, p0)
+      if (is.null(t)) stop("Invalid conditional shape kernel")
+      log_prior_gamma(g) - stats$n * log(t$B) / 2 + t$cross -
+        t$chi / (2 * fixed_sigma) - t$psi * fixed_sigma / 2 +
+        .exal_log_gamma_jacobian_eta(e, L, U, eps = logit_eps)
+    }
+  } else log_eta <- function(e) .exal_sigmagam_collapsed_log_eta(
     e, stats = stats, p0 = p0, bounds = c(L, U),
     log_prior_gamma = log_prior_gamma, eps = logit_eps
   )
 
-  coarse <- seq(eta_lo, eta_hi, length.out = 81L)
-  coarse_vals <- vapply(coarse, log_eta, numeric(1L))
-  finite_idx <- which(is.finite(coarse_vals))
-  start <- if (length(finite_idx)) coarse[finite_idx[which.max(coarse_vals[finite_idx])]] else eta_start
-  start <- min(max(as.numeric(start)[1L], eta_lo), eta_hi)
-
-  opt <- try(
-    stats::optim(
-      par = start,
-      fn = function(e) {
-        val <- log_eta(e)
-        if (is.finite(val)) -val else 1e50
-      },
-      method = "L-BFGS-B",
-      lower = eta_lo,
-      upper = eta_hi,
-      control = list(maxit = 500L)
-    ),
-    silent = TRUE
-  )
-  if (inherits(opt, "try-error") || !is.finite(opt$value)) {
-    eta_mode <- start
-    opt_conv <- 1L
-    opt_fallback <- TRUE
+  if (!is.null(fixed_gamma)) {
+    eta_grid <- eta_mode <- log(fixed_gamma - L) - log(U - fixed_gamma)
+    opt_conv <- 0L
+    opt_fallback <- FALSE
+    logw <- 0
   } else {
-    eta_mode <- as.numeric(opt$par)[1L]
-    opt_conv <- as.integer(opt$convergence)[1L]
-    opt_fallback <- !identical(opt_conv, 0L)
-  }
+    coarse <- seq(eta_lo, eta_hi, length.out = 81L)
+    coarse_vals <- vapply(coarse, log_eta, numeric(1L))
+    finite_idx <- which(is.finite(coarse_vals))
+    start <- if (length(finite_idx)) coarse[finite_idx[which.max(coarse_vals[finite_idx])]] else eta_start
+    start <- min(max(as.numeric(start)[1L], eta_lo), eta_hi)
 
-  h <- max(1e-4 * (1 + abs(eta_mode)), 1e-5)
-  l0 <- log_eta(eta_mode)
-  lp <- log_eta(min(eta_mode + h, eta_hi))
-  lm <- log_eta(max(eta_mode - h, eta_lo))
-  curv <- -(lp - 2 * l0 + lm) / (h^2)
-  sd_eta <- if (is.finite(curv) && curv > 1e-8) sqrt(1 / curv) else 1
-  sd_eta <- min(max(sd_eta, min_sd), max_sd)
-  lo <- max(eta_lo, eta_mode - span_sd * sd_eta)
-  hi <- min(eta_hi, eta_mode + span_sd * sd_eta)
-  eta_grid <- seq(lo, hi, length.out = grid_size)
-  logw <- vapply(eta_grid, log_eta, numeric(1L))
-  if (!any(is.finite(logw))) {
-    eta_grid <- coarse
-    logw <- coarse_vals
+    opt <- try(
+      stats::optim(
+        par = start,
+        fn = function(e) {
+          val <- log_eta(e)
+          if (is.finite(val)) -val else 1e50
+        },
+        method = "L-BFGS-B",
+        lower = eta_lo,
+        upper = eta_hi,
+        control = list(maxit = 500L)
+      ),
+      silent = TRUE
+    )
+    if (inherits(opt, "try-error") || !is.finite(opt$value)) {
+      eta_mode <- start
+      opt_conv <- 1L
+      opt_fallback <- TRUE
+    } else {
+      eta_mode <- as.numeric(opt$par)[1L]
+      opt_conv <- as.integer(opt$convergence)[1L]
+      opt_fallback <- !identical(opt_conv, 0L)
+    }
+
+    h <- max(1e-4 * (1 + abs(eta_mode)), 1e-5)
+    l0 <- log_eta(eta_mode)
+    lp <- log_eta(min(eta_mode + h, eta_hi))
+    lm <- log_eta(max(eta_mode - h, eta_lo))
+    curv <- -(lp - 2 * l0 + lm) / (h^2)
+    sd_eta <- if (is.finite(curv) && curv > 1e-8) sqrt(1 / curv) else 1
+    sd_eta <- min(max(sd_eta, min_sd), max_sd)
+    lo <- max(eta_lo, eta_mode - span_sd * sd_eta)
+    hi <- min(eta_hi, eta_mode + span_sd * sd_eta)
+    eta_grid <- seq(lo, hi, length.out = grid_size)
+    logw <- vapply(eta_grid, log_eta, numeric(1L))
+    if (!any(is.finite(logw))) {
+      eta_grid <- coarse
+      logw <- coarse_vals
+    }
+    if (any(!is.finite(logw))) stop("Nonfinite structured gamma log weights")
   }
-  finite <- is.finite(logw)
-  eta_grid <- eta_grid[finite]
-  logw <- logw[finite]
-  if (!length(logw)) stop("Structured exAL scale-skewness update has no finite gamma grid.", call. = FALSE)
 
   normalize_eta_grid <- function(logw_vals, eta_vals) {
     if (!length(logw_vals) || !length(eta_vals)) {
@@ -327,18 +321,10 @@
   logZ_eta <- norm$logZ_eta
 
   gamma_grid <- .exal_gamma_from_eta(eta_grid, L, U, eps = logit_eps)
+  if (!is.null(fixed_gamma)) gamma_grid <- fixed_gamma
   term_list <- lapply(gamma_grid, .exal_sigmagam_terms, stats = stats, p0 = p0)
   keep <- vapply(term_list, Negate(is.null), logical(1L))
-  eta_grid <- eta_grid[keep]
-  logw <- logw[keep]
-  gamma_grid <- gamma_grid[keep]
-  term_list <- term_list[keep]
-  if (!length(term_list)) {
-    stop("Structured exAL scale-skewness update has no valid conditional scale kernels.", call. = FALSE)
-  }
-  norm <- normalize_eta_grid(logw, eta_grid)
-  weights <- norm$weights
-  logZ_eta <- norm$logZ_eta
+  if (!all(keep)) stop("Invalid conditional scale kernel on structured grid")
 
   A <- vapply(term_list, `[[`, numeric(1L), "A")
   B <- vapply(term_list, `[[`, numeric(1L), "B")
@@ -347,35 +333,24 @@
   psi <- vapply(term_list, `[[`, numeric(1L), "psi")
   k <- vapply(term_list, `[[`, numeric(1L), "k")
 
-  Esigma <- mapply(.exal_gig_moment, k, chi, psi, MoreArgs = list(r = 1))
-  Einvsigma <- mapply(.exal_gig_moment, k, chi, psi, MoreArgs = list(r = -1))
-  Esigma2 <- mapply(.exal_gig_moment, k, chi, psi, MoreArgs = list(r = 2))
-  Elogsigma <- mapply(.exal_gig_elog, k, chi, psi)
-  Vlogsigma <- mapply(.exal_gig_varlog, k, chi, psi)
-  Hsigma <- mapply(.exal_gig_entropy_one, k, chi, psi, Einvsigma, Esigma, Elogsigma)
+  if (is.null(fixed_sigma)) {
+    Esigma <- mapply(.exal_gig_moment, k, chi, psi, MoreArgs = list(r = 1))
+    Einvsigma <- mapply(.exal_gig_moment, k, chi, psi, MoreArgs = list(r = -1))
+    Esigma2 <- mapply(.exal_gig_moment, k, chi, psi, MoreArgs = list(r = 2))
+    Elogsigma <- mapply(.exal_gig_elog, k, chi, psi)
+    Vlogsigma <- mapply(.exal_gig_varlog, k, chi, psi)
+    Hsigma <- mapply(.exal_gig_entropy_one, k, chi, psi, Einvsigma, Esigma, Elogsigma)
+  } else {
+    Esigma <- rep(fixed_sigma, length(k))
+    Einvsigma <- 1 / Esigma
+    Esigma2 <- Esigma^2
+    Elogsigma <- log(Esigma)
+    Vlogsigma <- Hsigma <- numeric(length(k))
+  }
   valid_mom <- is.finite(Esigma) & Esigma > 0 & is.finite(Einvsigma) & Einvsigma > 0 &
     is.finite(Elogsigma)
-  if (!all(valid_mom)) {
-    eta_grid <- eta_grid[valid_mom]
-    logw <- logw[valid_mom]
-    gamma_grid <- gamma_grid[valid_mom]
-    A <- A[valid_mom]
-    B <- B[valid_mom]
-    lambda <- lambda[valid_mom]
-    chi <- chi[valid_mom]
-    psi <- psi[valid_mom]
-    k <- k[valid_mom]
-    Esigma <- Esigma[valid_mom]
-    Einvsigma <- Einvsigma[valid_mom]
-    Esigma2 <- Esigma2[valid_mom]
-    Elogsigma <- Elogsigma[valid_mom]
-    Vlogsigma <- Vlogsigma[valid_mom]
-    Hsigma <- Hsigma[valid_mom]
-    norm <- normalize_eta_grid(logw, eta_grid)
-    weights <- norm$weights
-    logZ_eta <- norm$logZ_eta
-  }
-  if (!length(weights)) stop("Structured exAL scale-skewness update has no finite moments.", call. = FALSE)
+  if (!all(valid_mom & is.finite(Esigma2) & is.finite(Vlogsigma) & is.finite(Hsigma)))
+    stop("Invalid structured moments. Cannot discard gamma nodes.")
 
   wsum <- function(x) sum(weights * as.numeric(x))
   E_eta <- wsum(eta_grid)
@@ -386,6 +361,7 @@
   V_gamma <- wsum((gamma_grid - E_gamma)^2)
   V_sigma <- wsum(pmax(Esigma2, 0)) - E_sigma^2
   E_log_j_gamma <- wsum(.exal_log_gamma_jacobian_eta(eta_grid, L, U, eps = logit_eps))
+  if (!is.null(fixed_gamma)) E_log_j_gamma <- 0
   H_eta <- logZ_eta - wsum(logw)
   H_qsg <- H_eta + E_log_j_gamma + wsum(Hsigma)
   V_log_sigma <- wsum(pmax(Vlogsigma, 0) + (Elogsigma - E_log_sigma)^2)
@@ -404,6 +380,15 @@
   E_prior_sig <- PriorSigma$a_sig * log(PriorSigma$b_sig) - lgamma(PriorSigma$a_sig) -
     (PriorSigma$a_sig + 1) * E_log_sigma - PriorSigma$b_sig * E_inv_sigma
   E_prior_gam <- wsum(vapply(gamma_grid, log_prior_gamma, numeric(1L)))
+  if (!is.null(fixed_gamma)) {
+    Sigma_eta_ell[1, ] <- Sigma_eta_ell[, 1] <- 0
+    E_prior_gam <- 0
+  }
+  if (!is.null(fixed_sigma)) {
+    Sigma_eta_ell[2, ] <- Sigma_eta_ell[, 2] <- 0
+    E_sigma <- fixed_sigma
+    V_sigma <- E_prior_sig <- 0
+  }
   E_log_B <- wsum(log(B))
 
   grid <- data.frame(
@@ -467,7 +452,8 @@
       grid_size = nrow(grid),
       optimizer_convergence = opt_conv,
       used_fallback = isTRUE(opt_fallback),
-      sigma_conditional = "GIG",
+      fixed_sigma = fixed_sigma,
+      sigma_conditional = if (is.null(fixed_sigma)) "GIG" else "fixed",
       gamma_transform = "bounded_logit"
     )
   )
@@ -482,14 +468,16 @@
     stop(sprintf("%s cannot sample without a structured gamma grid.", context), call. = FALSE)
   }
   weights <- as.numeric(grid$weight)
-  weights[!is.finite(weights) | weights < 0] <- 0
+  if (any(!is.finite(weights) | weights < 0)) stop("Invalid structured weights")
   if (!sum(weights)) stop(sprintf("%s has invalid structured weights.", context), call. = FALSE)
   weights <- weights / sum(weights)
   idx <- sample.int(nrow(grid), size = ns, replace = TRUE, prob = weights)
   sigma <- numeric(ns)
   for (i in seq_len(ns)) {
     row <- grid[idx[i], , drop = FALSE]
-    if (row$psi <= 1e-12) {
+    if (!is.null(qsiggam$structured$fixed_sigma)) {
+      sigma[i] <- qsiggam$structured$fixed_sigma
+    } else if (row$psi == 0) {
       sigma[i] <- 1 / stats::rgamma(1L, shape = -row$k, rate = row$chi / 2)
     } else {
       sigma[i] <- .sample_gig_devroye_required(
@@ -497,6 +485,7 @@
       )[1L, 1L]
     }
   }
+  if (any(!is.finite(sigma) | sigma <= 0)) stop("Invalid conditional scale draw")
   list(
     sigma = sigma,
     gamma = as.numeric(grid$gamma[idx])
@@ -516,7 +505,7 @@
     exp(-a*(expm1(-d)+d)-b*(expm1(d)-d))
   }
   moment <- function(j) stats::integrate(function(w) w^j*density(w),
-    -18,18,rel.tol=1e-11,abs.tol=1e-12)$value
+    -Inf,Inf,rel.tol=1e-11,abs.tol=1e-12)$value
   mass <- moment(0)
   m <- moment(1)/mass
   if (variance) (moment(2)/mass-m^2)/h else center+m/sqrt(h)

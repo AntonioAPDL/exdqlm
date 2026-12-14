@@ -219,7 +219,7 @@ exdqlmLDVB <- function(y, p0, model, df, dim.df,
   bounds = .gamma_bounds(p0)
   L = bounds["L"]; U = bounds["U"]
   if(!is.na(gam.init)){
-    if(gam.init < L | gam.init > U){
+    if(gam.init <= L | gam.init >= U){
       stop(sprintf("gam.init must be between %s and %s for %s quantile",round(L,3),round(U,3),p0))
     }
   }
@@ -236,6 +236,9 @@ exdqlmLDVB <- function(y, p0, model, df, dim.df,
       stop("`PriorSigma` must be a list containing `a_sig` and `b_sig`")
       }
   }
+  if (!all(vapply(PriorSigma[c("a_sig", "b_sig")], function(x)
+      is.numeric(x) && length(x) == 1L && is.finite(x) && x > 0, logical(1))))
+    stop("PriorSigma requires positive finite shape and rate")
   # gamma ~ truncated student t on L,U
   PriorGamma <- .normalize_gamma_prior_trunc_t(PriorGamma)
 
@@ -346,6 +349,14 @@ exdqlmLDVB <- function(y, p0, model, df, dim.df,
   sig0 <- ld_setup$sigma0
   eta_hat <- ld_setup$eta0
   ell_hat <- ld_setup$ell0
+  if (fix.gamma) {
+    gam0 <- gam.init
+    eta_hat <- log(gam0 - L) - log(U - gam0)
+  }
+  if (fix.sigma) {
+    sig0 <- sig.init
+    ell_hat <- log(sig0)
+  }
   Sig_eta_ell <- .exal_static_ld_regularize_cov(diag(ld_ctrl$init_cov_diag, 2L), eig_floor = ld_ctrl$eig_floor, eig_cap = ld_ctrl$eig_cap)$Sigma
   new.gamsig.out = list(E.gam=gam0,V.gam=10,
                         E.sigma=ifelse(!is.na(sig0),sig0,m_sigma),V.sig=10,
@@ -390,7 +401,8 @@ exdqlmLDVB <- function(y, p0, model, df, dim.df,
   sigmagam_cfg <- ld_ctrl$sigmagam %||% .exal_sigmagam_vb_controls(NULL)
   sigmagam_cfg <- .exal_clamp_vb_sigmagam_control(sigmagam_cfg, max_iter = max_iter)
   sts_cfg <- ld_ctrl$sts %||% .exdqlm_sts_vb_controls(NULL)
-  structured_sigmagam <- identical(sigmagam_cfg$factorization, "structured")
+  if ((fix.gamma || fix.sigma) && sigmagam_cfg$factorization != "structured")
+    stop("Fixed exAL coordinates require structured LDVB. Use factorization = 'structured'.")
   sigmagam_required_postwarmup_updates <- if (sigmagam_cfg$freeze_warmup_iters > 0L) {
     max(1L, sigmagam_cfg$min_postwarmup_updates)
   } else {
@@ -828,8 +840,7 @@ exdqlmLDVB <- function(y, p0, model, df, dim.df,
     eta_prev <- eta_hat
     ell_prev <- ell_hat
     Sigma_prev <- Sig_eta_ell
-    if (identical(sigmagam_cfg$factorization, "structured") &&
-        !isTRUE(fix.gamma) && !isTRUE(fix.sigma)) {
+    if (identical(sigmagam_cfg$factorization, "structured")) {
       structured <- .exal_sigmagam_structured_update(
         stats = .exal_sigmagam_stats(
           sum_einv_quad = ld_cache$sum_einv_quad,
@@ -846,6 +857,8 @@ exdqlmLDVB <- function(y, p0, model, df, dim.df,
         bounds = c(L, U),
         PriorSigma = PriorSigma,
         log_prior_gamma = log_prior_gamma,
+        fixed_gamma = if (fix.gamma) gam.init,
+        fixed_sigma = if (fix.sigma) sig.init,
         eta_start = eta_hat,
         eta_lo = ld_ctrl$eta_lo,
         eta_hi = ld_ctrl$eta_hi,
@@ -1576,7 +1589,7 @@ exdqlmLDVB <- function(y, p0, model, df, dim.df,
       Lfac <- eig$vectors %*% diag(sqrt(vals), 2) %*% t(eig$vectors)
     }
     Z <- matrix(stats::rnorm(2L * n.samp), nrow = 2L)
-    TH <- LD_mu + Lfac %*% Z
+    TH <- LD_mu + crossprod(Lfac, Z)
     theta_g <- TH[1L, ]
     theta_s <- TH[2L, ]
     samp.gamma <- L + (U - L) * stats::plogis(theta_g)

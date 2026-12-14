@@ -132,7 +132,7 @@ exdqlmISVB <- function(y, p0, model, df, dim.df,
   bounds = .gamma_bounds(p0)
   L = bounds["L"]; U = bounds["U"]
   if(!is.na(gam.init)){
-    if(gam.init < L | gam.init > U){
+    if(gam.init <= L | gam.init >= U){
       stop(sprintf("gam.init must be between %s and %s for %s quantile",round(L,3),round(U,3),p0))
     }
   }
@@ -149,6 +149,9 @@ exdqlmISVB <- function(y, p0, model, df, dim.df,
       stop("`PriorSigma` must be a list containing `a_sig` and `b_sig`")
       }
   }
+  if (!all(vapply(PriorSigma[c("a_sig", "b_sig")], function(x)
+      is.numeric(x) && length(x) == 1L && is.finite(x) && x > 0, logical(1))))
+    stop("PriorSigma requires positive finite shape and rate")
   # gamma ~ truncated student t on L,U
   PriorGamma <- .normalize_gamma_prior_trunc_t(PriorGamma)
   PriorGammaDens <- function(gamma) {
