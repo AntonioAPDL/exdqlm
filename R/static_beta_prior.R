@@ -619,8 +619,25 @@
       is.finite(slope_l2) && slope_l2 <= ctrl$collapse_beta_l2_tol &&
       is.finite(small_beta_frac) && small_beta_frac >= ctrl$collapse_small_beta_frac_tol
   )
-  collapse_flag <- isTRUE((tau_near_zero && slope_collapse) || precision_beta_pattern)
-  warning_msg <- if (collapse_flag) {
+  # A surviving slope can hide a numerical boundary: its local mode grows
+  # to the search cap while the global mode approaches zero. The product
+  # stays finite. This diagnosis concerns the bounded Laplace update only.
+  local_at_upper <- if (identical(ctrl$rhs_vb, "laplace_delta"))
+    idx[state$eta_lambda_hat[idx] >= ctrl$eta_bounds$lambda[2] - 1e-6] else integer()
+  # optimize() returns a point within its tolerance of a bounded optimum.
+  global_at_lower <- identical(ctrl$rhs_vb, "laplace_delta") &&
+    isTRUE(log_tau <= ctrl$eta_bounds$tau[1] + .Machine$double.eps^0.25)
+  scale_boundary <- tau_near_zero && (length(local_at_upper) > 0L ||
+    (global_at_lower && length(idx) > 0L && !slope_collapse &&
+       isTRUE(tau_ratio <= ctrl$collapse_tau_ratio_tol)))
+  collapse_flag <- isTRUE((tau_near_zero && slope_collapse) ||
+                            precision_beta_pattern || scale_boundary)
+  warning_msg <- if (scale_boundary) {
+    paste(if (length(local_at_upper))
+      "RHS global scale is near zero while a local scale reached its upper bound." else
+      "RHS global scale reached its lower search bound while slopes survived.",
+      "Inspect tau_lambda and compare with rhs_vb = 'gaussian' or a matched MCMC fit.")
+  } else if (collapse_flag) {
     if (isTRUE(precision_beta_pattern) && !isTRUE(tau_near_zero && slope_collapse)) {
       paste(
         "RHS shrinkage-collapse detected from precision/beta pattern",
@@ -638,6 +655,8 @@
   }
   list(
     collapse_flag = collapse_flag,
+    scale_boundary = scale_boundary,
+    local_at_upper = local_at_upper,
     precision_beta_pattern = precision_beta_pattern,
     tau_near_zero = tau_near_zero,
     slope_collapse = slope_collapse,
@@ -1705,6 +1724,9 @@
       collapse_diag <- .static_prior_or(state$collapse_diag, list())
       list(
         rhs_vb = ctrl$rhs_vb,
+        scale_boundary = isTRUE(collapse_diag$scale_boundary),
+        local_at_upper = .static_prior_or(collapse_diag$local_at_upper, integer()),
+        tau_lambda = .static_rhs_safe_exp(state$eta_lambda_hat[idx] + state$eta_tau_hat),
         curvature_shift = .static_prior_or(state$curvature_shift, 0),
         stalled = isTRUE(state$gaussian_stalled),
         tau = .static_rhs_safe_exp(state$eta_tau_hat),

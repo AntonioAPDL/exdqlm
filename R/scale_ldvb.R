@@ -1,4 +1,27 @@
 .scale_grid <- function(n,a,b) {
+  # For large grids avoid dense eigendecompositions. Newton iteration
+  # needs only the positive half of the roots and two Legendre vectors.
+  if(n >= 128L) {
+    i <- seq_len(ceiling(n/2))
+    x <- cos(pi*(i-.25)/(n+.5))
+    for(iter in 1:12) {
+      lo <- rep(1,length(x)); hi <- x
+      for(j in 2:n) {
+        tmp <- ((2*j-1)*x*hi-(j-1)*lo)/j
+        lo <- hi; hi <- tmp
+      }
+      deriv <- n*(lo-x*hi)/(1-x*x)
+      step <- hi/deriv
+      if(max(abs(step)) < 4*.Machine$double.eps) break
+      x <- x-step
+    }
+    if(max(abs(step)) >= 4*.Machine$double.eps)
+      stop("Gauss-Legendre root iteration failed")
+    w <- (b-a)/((1-x*x)*deriv^2)
+    if(n%%2L) x[length(x)] <- 0
+    mirror <- rev(seq_len(n%/%2))
+    return(cbind(a+(b-a)*(1+c(x,-x[mirror]))/2,c(w,w[mirror])))
+  }
  j <- 1:(n-1); M <- matrix(0,n,n); M[cbind(j,j+1)] <- j/sqrt(4*j*j-1)
  E <- eigen(M+t(M),symmetric=TRUE)
  cbind(a+(b-a)*(1+E$values)/2,(b-a)*E$vectors[1,]^2)
@@ -136,7 +159,13 @@
       d <- sum(wk*J[,1])
       C <- matrix(sum(wk*(J[,1]-d)^2))
     }
-    now <- c(b,V,e,ee,d,C,u,v,h,h2,wg,avg(s),avg(si),P$Prec)
+    # P was built before the prior update. Include the newly committed
+    # shrinkage factors so releasing tau cannot pass on stale precision.
+    shrink <- switch(pr$type,
+      rhs=c(state$eta_tau_hat,state$eta_lambda_hat,state$eta_c_hat,state$Sigma_full),
+      rhs_ns=log(c(state$E_inv_tau2,state$E_inv_lambda2,state$E_inv_zeta2,
+                   state$E_inv_nu,state$E_inv_xi)), NULL)
+    now <- c(b,V,e,ee,d,C,u,v,h,h2,wg,avg(s),avg(si),P$Prec,shrink)
     # Complete ELBO by canceling log-v terms and integrating the log q(s,g)
     # terms analytically using the pre-sweep statistics. New - old kernel
     # difference corrects for updating all other factors during the sweep.
