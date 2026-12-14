@@ -3,22 +3,6 @@
 \name{exdqlmMCMC}
 \alias{exdqlmMCMC}
 \title{exDQLM - MCMC algorithm}
-\usage{
-exdqlmMCMC(y, p0, model, df, dim.df, fix.gamma = FALSE, gam.init = NA,
-  fix.sigma = FALSE, sig.init = NA, dqlm.ind = FALSE, Sig.mh,
-  joint.sample = FALSE, n.burn = 2000, n.mcmc = 1500,
-  init.from.isvb = FALSE, PriorSigma = NULL, PriorGamma = NULL,
-  verbose = TRUE, init.from.vb = TRUE, vb_init_controls = NULL,
-  vb_init_fit = NULL, mcmc_control = NULL, sigmagam_controls = NULL,
-  latent_state_controls = NULL, theta_state_controls = NULL,
-  dqlm_sigma_controls = NULL,
-  mh.proposal = c("collapsed_slice", "slice", "laplace_rw", "rw"),
-  mh.adapt = TRUE, mh.adapt.interval = 50L,
-  mh.target.accept = c(0.20, 0.45), mh.scale.bounds = c(0.1, 10),
-  mh.max_scale.step = 0.35, mh.min_burn_adapt = 50L,
-  slice.width = 0.1, slice.max.steps = Inf, trace.diagnostics = TRUE,
-  trace.every = 1L, verbose.every = 500L, progress_callback = NULL)
-}
 \arguments{
 \item{y}{A univariate time-series.}
 
@@ -140,7 +124,7 @@ workflow-level progress logging.}
 
 \item{PriorSigma}{List of parameters for inverse gamma prior on sigma; shape
 \code{a_sig} and scale \code{b_sig}. Default is an inverse gamma with mean
-1, or \code{sig.init} when supplied, and variance 10.}
+1 and variance 10.}
 
 \item{PriorGamma}{List of parameters for truncated Student-t prior on gamma;
 center \code{m_gam}, scale \code{s_gam}, and degrees of freedom
@@ -148,6 +132,13 @@ center \code{m_gam}, scale \code{s_gam}, and degrees of freedom
 truncated to the support of gamma.}
 
 \item{verbose}{Logical value indicating whether progress should be displayed.}
+
+\item{scale_model}{Optional \code{\link[=exal_scale]{exal_scale()}} observation specification.
+Enables the R path with structured quadrature or shape slices.}
+
+\item{evolution}{Optional fixed innovation covariance, p by p matrix or
+p by p by T array. Supply unit discount factors with fixed evolution.
+Otherwise discount filtering is an algorithmic approximation.}
 }
 \value{
 An object with classes "\code{exdqlmMCMC}" and "\code{exdqlmFit}"

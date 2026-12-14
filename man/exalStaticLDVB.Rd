@@ -25,7 +25,11 @@ exalStaticLDVB(
   n_samp_xi = 200,
   ld_controls = NULL,
   vb_control = NULL,
-  verbose = TRUE
+  verbose = TRUE,
+  scale_model = NULL,
+  case_weights = NULL,
+  fixed_gamma = NULL,
+  fixed_sigma = NULL
 )
 }
 \arguments{
@@ -130,6 +134,15 @@ default warmup profile for exAL \verb{(sigma, gamma)} updates while retaining
 the built-in RHS-family \code{tau} warmup defaults.}
 
 \item{verbose}{Logical; print progress.}
+
+\item{scale_model}{Optional \code{\link[=exal_scale]{exal_scale()}} specification. The opt-in R
+engine supports structured variational inference or Gibbs with a
+collapsed or conditional shape slice. NULL retains the legacy path.}
+
+\item{case_weights}{Optional nonnegative likelihood masses. Zero removes
+a row. Nonunit weights select marginal slices in MCMC.}
+
+\item{fixed_gamma, fixed_sigma}{Optional fixed shape and baseline scale.}
 }
 \value{
 An object with classes "\code{exalStaticLDVB}" and

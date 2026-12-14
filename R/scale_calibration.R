@@ -1,0 +1,227 @@
+.scale_static_inputs <- function(fit,X=NULL,future_scale=NULL) {
+  if (!inherits(fit,"exalStaticFit") && !inherits(fit,c("exalStaticLDVB","exalStaticMCMC")))
+    stop("Expected a static fit. Use issued forecast records for dynamic calibration")
+  train <- is.null(X)
+  if(train) X <- fit$X
+  if(is.null(X)) stop("Supply the location design")
+  X <- as.matrix(X)
+  b <- if(!is.null(fit$qbeta$m)) as.numeric(fit$qbeta$m) else colMeans(as.matrix(fit$samp.beta))
+  if(!is.numeric(X) || any(!is.finite(X)) || !nrow(X) || ncol(X)!=length(b) ||
+     (!is.null(colnames(fit$X)) && !identical(colnames(X),colnames(fit$X))))
+    stop("Location design columns must match the fitted design")
+  sm <- fit$observation_scale
+  if(train && is.null(future_scale))
+    future_scale <- if(!is.null(sm$offset)) sm$offset else sm$Z
+  Z <- .scale_new(sm,future_scale,nrow(X))
+  list(X=X,Z=Z,b=b,m=drop(X%*%b),r=.scale_mean(sm,Z))
+}
+
+#' Static working or predictive quantiles
+#'
+#' @param fit Static MCMC or LDVB fit.
+#' @param newdata Location design, with the original columns, or NULL for training data.
+#' @param future_scale Matching known scales or matrix of scale covariates.
+#' @param target The working signal mean or a quantile of the predictive mixture.
+#' @param level Probability for predictive inversion. Signal uses the fitted level.
+#' @return A numeric vector, one value per design row.
+#' @export
+exal_quantile <- function(fit,newdata=NULL,future_scale=NULL,
+                          target=c("signal","predictive"),level=fit$p0) {
+  d <- .scale_static_inputs(fit,newdata,future_scale)
+  if(match.arg(target)=="signal") {
+    if(!isTRUE(all.equal(level,fit$p0))) stop("The signal uses the fitted level")
+    return(d$m)
+  }
+  if(length(level)!=1 || !is.finite(level) || level<=0 || level>=1) stop("Invalid level")
+  b <- as.matrix(fit$samp.beta); s <- as.numeric(fit$samp.sigma)
+  g <- if(isTRUE(fit$dqlm.ind)) rep(0,length(s)) else as.numeric(fit$samp.gamma)
+  if(!length(s) || length(s)!=nrow(b) || length(s)!=length(g)) stop("Aligned draws required")
+  # Invert the average conditional CDF, preserving parameter alignment.
+  vapply(seq_len(nrow(d$X)),function(i) {
+    mu <- drop(b%*%d$X[i,])
+    Z <- if(is.matrix(d$Z)) d$Z[i,,drop=FALSE] else d$Z[i]
+    t <- s*vapply(seq_along(s),function(j) .scale_draw(fit$observation_scale,Z,j),numeric(1))
+    obj <- function(q) mean(vapply(seq_along(s),function(j)
+      pexal(q,fit$p0,mu[j],t[j],g[j]),numeric(1)))-level
+    stats::uniroot(obj,range(mu)+c(-1,1)*max(t),extendInt="upX",tol=1e-8)$root
+  },numeric(1))
+}
+
+.scale_correction <- function(e,r,w,tau,method) {
+  .scale_positive(r)
+  if(length(e)!=length(r) || length(e)!=length(w) || any(!is.finite(e)) ||
+     any(!is.finite(w)) || any(w<0) || sum(w)<=0) stop("Invalid calibration sample")
+  switch(method,raw=c(0,0),global=c(.scale_wq(e,w,tau),0),
+         standardized=c(0,.scale_wq(e/r,w,tau)),
+         risk=c(0,.scale_wq(e/r,w*r,tau)),
+         two_parameter={
+           j <- w>0
+           gap <- diff(sort(unique(r[j])))
+           if(!length(gap)) stop("Two-parameter shift requires varying scale")
+           # An optimal vertex slope lies between the pairwise extreme slopes.
+           lim <- diff(range(e[j]))/min(gap)
+           obj <- function(b) {
+             u <- e-b*r
+             u <- u-.scale_wq(u,w,tau)
+             sum(w*u*(tau-(u<0)))
+           }
+           b <- if(lim==0) 0 else stats::optimize(obj,c(-lim,lim),tol=1e-9)$minimum
+           c(.scale_wq(e-b*r,w,tau),b)
+         })
+}
+
+.scale_record <- function(x,as_of) {
+  required <- c("origin","horizon","target_time","available_time","training_end",
+                "level","raw_q","spread","y")
+  if(!all(required%in%names(x)) || !nrow(x)) stop("Incomplete forecast record")
+  if(length(as_of)!=1 || is.na(as_of)) stop("Supply one as_of cutoff")
+  if(!all(vapply(x[required],is.numeric,logical(1))) ||
+     any(!is.finite(as.matrix(x[setdiff(required,"y")]))) ||
+     any(x$training_end>x$origin | x$target_time<=x$origin |
+         x$available_time<x$target_time | x$level<=0 | x$level>=1 |
+         x$horizon<=0 | x$target_time-x$origin!=x$horizon))
+    stop("Inconsistent issue, target, level or availability")
+  .scale_positive(x$spread)
+  if(!"series"%in%names(x)) x$series <- "1"
+  if(!"method_id"%in%names(x)) x$method_id <- "1"
+  key <- c("series","method_id","level","origin","horizon")
+  if(anyNA(x[key]) || anyDuplicated(x[key])) stop("Invalid or duplicate forecast key")
+  x <- x[x$available_time<=as_of & is.finite(x$y),,drop=FALSE]
+  if(!nrow(x)) stop("No available calibration outcomes")
+  x
+}
+
+.scale_groups <- function(x) {
+  interaction(x$series,x$method_id,x$horizon,x$level,drop=TRUE,lex.order=TRUE)
+}
+
+.scale_shifts <- function(x,w,method) {
+  vapply(split(seq_len(nrow(x)),.scale_groups(x)),function(j) {
+    .scale_correction(x$y[j]-x$raw_q[j],x$spread[j],w[j],x$level[j[1]],method)
+  },numeric(2))
+}
+
+#' Calibrate a quantile on static data or issued forecasts
+#'
+#' @param object Static fit or data frame of issued forecasts with numeric
+#'   origin, training_end, horizon, target_time, available_time, level, y,
+#'   raw_q and positive spread. Optional series and method_id columns.
+#' @param method Identity, constant, standardized, original-loss proportional
+#'   or joint intercept and scale correction.
+#' @param y,X,scale_data Optional calibration responses, location and scale
+#'   designs. Supply both y and X for an independent calibration split.
+#' @param split Use independent weights for held-out calibration observations.
+#' @param as_of Last numeric calendar index available for calibration.
+#' @return A separate calibration object. Shifts are a constant and a
+#'   scale multiplier. The original draws remain unchanged.
+#' @export
+exal_calibrate <- function(object,method=c("raw","global","standardized","risk","two_parameter"),
+                           y=NULL,X=NULL,scale_data=NULL,split=FALSE,as_of=NULL) {
+  method <- match.arg(method)
+  if(is.data.frame(object)) {
+    x <- .scale_record(object,as_of)
+    shift <- .scale_shifts(x,rep(1,nrow(x)),method)
+    out <- list(records=x,as_of=as_of,method=method,shift=shift,
+                count=table(.scale_groups(x)),target="forecast")
+  } else {
+    if(split && (is.null(y) || is.null(X))) stop("Supply independent calibration y and X")
+    if(is.null(y)) y <- object$y
+    if(is.null(y)) stop("Provide calibration responses")
+    d <- .scale_static_inputs(object,X,scale_data)
+    if(!split && ((!is.null(object$y) && !identical(as.numeric(y),as.numeric(object$y))) ||
+       (!is.null(object$X) && !isTRUE(all.equal(d$X,object$X,check.attributes=FALSE)))))
+      stop("Calibration differs from training data. Use split = TRUE")
+    w <- if(split || is.null(object$case_weights)) rep(1,length(y)) else object$case_weights
+    if(length(y)!=length(d$m)) stop("Calibration length mismatch")
+    shift <- .scale_correction(as.numeric(y)-d$m,d$r,w,object$p0,method)
+    out <- list(fit=object,method=method,shift=shift,split=split,
+                calibration=list(y=as.numeric(y),X=d$X,scale_data=scale_data),
+                target="static",count=length(y),tail_ess=min(object$p0,1-object$p0)*sum(w)^2/sum(w^2))
+  }
+  structure(out,class="exalCalibration")
+}
+
+#' Predict a calibrated quantile
+#' @param object Output from [exal_calibrate()].
+#' @param newdata Static location design or future issued records.
+#' @param future_scale Scale design or positive offsets for new static observations.
+#' @param monotone Apply isotonic regression within each forecast group.
+#' @param ... Reserved for extensions.
+#' @return A data frame of raw, shift and corrected values.
+#' @export
+predict.exalCalibration <- function(object,newdata=NULL,future_scale=NULL,monotone=FALSE,...) {
+  if(object$target=="static") {
+    d <- .scale_static_inputs(object$fit,newdata,future_scale)
+    raw <- d$m
+    shift <- object$shift[1]+d$r*object$shift[2]
+  } else {
+    x <- newdata
+    if(!is.data.frame(x) || !all(c("origin","level","horizon","raw_q","spread")%in%names(x)) ||
+       any(x$origin<object$as_of)) stop("Supply later forecast records")
+    if(!"series"%in%names(x)) x$series <- "1"
+    if(!"method_id"%in%names(x)) x$method_id <- "1"
+    .scale_positive(x$spread)
+    j <- match(as.character(.scale_groups(x)),colnames(object$shift))
+    if(anyNA(j)) stop("Missing calibration group")
+    raw <- x$raw_q
+    shift <- object$shift[1,j]+x$spread*object$shift[2,j]
+  }
+  corrected <- raw+shift
+  if(monotone && object$target=="forecast") {
+    for(j in split(seq_along(raw),interaction(x$series,x$method_id,x$origin,x$horizon,drop=TRUE))) {
+      k <- j[order(x$level[j])]
+      if(anyDuplicated(x$level[k])) stop("Duplicate forecast level")
+      if(length(k)>1) corrected[k] <- stats::isoreg(x$level[k],corrected[k])$yf
+    }
+  }
+  data.frame(raw=raw,shift=shift,corrected=corrected,row.names=NULL)
+}
+
+#' @export
+print.exalCalibration <- function(x,...) {
+  cat("Quantile calibration (",x$target,", ",x$method,")\n",sep="")
+  print(x$shift)
+  invisible(x)
+}
+
+#' Generate prefix-only forecast records
+#'
+#' @param y Response vector indexed by consecutive calendar periods.
+#' @param origins,horizons Distinct positive integer indices and leads.
+#' @param issue Function of prefix, origin, horizons and level returning a
+#'   data frame with raw_q and spread in horizon order. Refit preprocessing
+#'   within the callback and avoid closures over future data.
+#' @param level One fitted probability.
+#' @param reporting_lag Nonnegative integer delay until an outcome is known.
+#' @return Issued records for retrospective calibration. Unobserved targets
+#'   have missing outcomes.
+#' @export
+exal_rolling <- function(y,origins,horizons,issue,level,reporting_lag=0L) {
+  .scale_count(reporting_lag,0)
+  for(z in list(origins,horizons))
+    if(!length(z) || !is.numeric(z) || any(!is.finite(z)) || any(z<1 | z!=floor(z)) ||
+       anyDuplicated(z)) stop("Invalid origins or horizons")
+  if(!is.numeric(y) || !is.null(dim(y)) || any(is.infinite(y)) ||
+     max(origins)>length(y) || min(origins)<=reporting_lag ||
+     length(level)!=1 || !is.finite(level) || level<=0 || level>=1)
+    stop("Invalid series, level or reporting lag")
+  do.call(rbind,lapply(origins,function(i) {
+    prefix <- y[seq_len(i)]
+    end <- i-reporting_lag
+    prefix[seq_along(prefix)>end] <- NA_real_
+    z <- issue(prefix,i,horizons,level)
+    if(!is.data.frame(z) || nrow(z)!=length(horizons) ||
+       !is.numeric(z$raw_q) || any(!is.finite(z$raw_q)) || !is.numeric(z$spread))
+      stop("Expected raw_q and spread for each horizon")
+    .scale_positive(z$spread)
+    t <- i+horizons
+    data.frame(origin=i,training_end=end,horizon=horizons,target_time=t,
+               available_time=t+reporting_lag,level=level,raw_q=z$raw_q,
+               spread=z$spread,y=y[t])
+  }))
+}
+
+#' @export
+summary.exalCalibration <- function(object,...) {
+  object[intersect(c("target","method","shift","count","tail_ess","as_of","split"), names(object))]
+}

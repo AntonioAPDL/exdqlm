@@ -43,7 +43,9 @@ exdqlmTransferMCMC(
   verbose.every = 500L,
   progress_callback = NULL,
   tf.m0 = NULL,
-  tf.C0 = NULL
+  tf.C0 = NULL,
+  scale_model = NULL,
+  evolution = NULL
 )
 }
 \arguments{
@@ -106,7 +108,7 @@ warm-start source; it does not change the subsequent MCMC proposal kernel.}
 
 \item{PriorSigma}{List of parameters for inverse gamma prior on sigma; shape
 \code{a_sig} and scale \code{b_sig}. Default is an inverse gamma with mean
-1, or \code{sig.init} when supplied, and variance 10.}
+1 and variance 10.}
 
 \item{PriorGamma}{List of parameters for truncated Student-t prior on gamma;
 center \code{m_gam}, scale \code{s_gam}, and degrees of freedom
@@ -175,6 +177,13 @@ zero vector of length \eqn{k+1}, where \eqn{k = ncol(X)}.}
 
 \item{tf.C0}{Prior covariance of the transfer function component. Defaults to
 the \eqn{(k+1)\times(k+1)} identity matrix.}
+
+\item{scale_model}{Optional \code{\link[=exal_scale]{exal_scale()}} observation specification.
+Enables the R path with structured quadrature or shape slices.}
+
+\item{evolution}{Optional fixed innovation covariance, p by p matrix or
+p by p by T array. Supply unit discount factors with fixed evolution.
+Otherwise discount filtering is an algorithmic approximation.}
 }
 \value{
 An object with classes "\code{exdqlmMCMC}" and "\code{exdqlmFit}"

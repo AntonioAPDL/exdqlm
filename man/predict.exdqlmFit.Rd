@@ -17,7 +17,11 @@
   return.draws = FALSE,
   n.samp = NULL,
   seed = NULL,
-  ...
+  ...,
+  future_scale = NULL,
+  future_evolution = NULL,
+  discount_forecast = c("legacy", "propagated"),
+  joint_path = FALSE
 )
 }
 \arguments{
@@ -60,6 +64,16 @@ generation when \code{return.draws = TRUE}. If provided, the previous
 \proglang{R} RNG state is restored on exit.}
 
 \item{...}{Additional arguments (unused).}
+
+\item{future_scale}{Positive future offsets or log/affine matrix with k rows.}
+
+\item{future_evolution}{Fixed covariance matrix or array with k slices.}
+
+\item{discount_forecast}{Add discount inflation to the previous covariance
+(legacy) or to the propagated covariance.}
+
+\item{joint_path}{Simulate coherent trajectories from aligned terminal
+draws on the opt-in state path. Requires return.draws = TRUE.}
 }
 \value{
 An object of class "\code{exdqlmForecast}" containing the following:

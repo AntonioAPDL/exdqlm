@@ -3,13 +3,6 @@
 \name{exdqlmLDVB}
 \alias{exdqlmLDVB}
 \title{exDQLM - LDVB algorithm}
-\usage{
-exdqlmLDVB(y, p0, model, df, dim.df, fix.gamma = FALSE, gam.init = NA,
-  fix.sigma = FALSE, sig.init = NA, dqlm.ind = FALSE, exps0,
-  tol = 0.1, n.samp = 200, PriorSigma = NULL, PriorGamma = NULL,
-  vb_control = NULL, verbose = TRUE, debug_shapes = FALSE,
-  debug_every = 5)
-}
 \arguments{
 \item{y}{A univariate time-series.}
 
@@ -37,7 +30,7 @@ exdqlmLDVB(y, p0, model, df, dim.df, fix.gamma = FALSE, gam.init = NA,
 
 \item{n.samp}{Number of samples to draw from the approximated posterior distribution. Default is \code{n.samp=200}.}
 
-\item{PriorSigma}{List of parameters for inverse gamma prior on sigma; shape \code{a_sig} and scale \code{b_sig}. Default is an inverse gamma with mean 1 (or \code{sig.init} if provided) and variance 10.}
+\item{PriorSigma}{List of parameters for inverse gamma prior on sigma; shape \code{a_sig} and scale \code{b_sig}. Default is an inverse gamma with mean 1 and variance 10.}
 
 \item{PriorGamma}{List of parameters for truncated student-t prior on gamma; center \code{m_gam}, scale \code{s_gam} and degrees of freedom \code{df_gam}. Default is a standard student-t with 1 degree of freedom, truncated to the support of gamma.}
 
@@ -53,6 +46,13 @@ explicit controls remain the advanced override path.}
 \item{debug_shapes}{Logical; if TRUE, print KF input/output shapes every \code{debug_every} iterations.}
 
 \item{debug_every}{Integer; frequency (in iterations) for shape prints when \code{debug_shapes=TRUE}.}
+
+\item{scale_model}{Optional \code{\link[=exal_scale]{exal_scale()}} observation specification.
+Enables the R path with structured quadrature or shape slices.}
+
+\item{evolution}{Optional fixed innovation covariance, p by p matrix or
+p by p by T array. Supply unit discount factors with fixed evolution.
+Otherwise discount filtering is an algorithmic approximation.}
 }
 \value{
 An object with classes "\code{exdqlmLDVB}" and "\code{exdqlmFit}"

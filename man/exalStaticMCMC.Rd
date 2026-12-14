@@ -43,7 +43,11 @@ exalStaticMCMC(
   trace.diagnostics = TRUE,
   trace.every = 1L,
   verbose = TRUE,
-  progress_callback = NULL
+  progress_callback = NULL,
+  scale_model = NULL,
+  case_weights = NULL,
+  fixed_gamma = NULL,
+  fixed_sigma = NULL
 )
 }
 \arguments{
@@ -208,6 +212,15 @@ record one diagnostics row every \code{trace.every} iterations.}
 \item{progress_callback}{Optional callback invoked with a named list at MCMC
 start, at each progress checkpoint, and on completion. Intended for
 workflow-level per-case progress logging.}
+
+\item{scale_model}{Optional \code{\link[=exal_scale]{exal_scale()}} specification. The opt-in R
+engine supports structured variational inference or Gibbs with a
+collapsed or conditional shape slice. NULL retains the legacy path.}
+
+\item{case_weights}{Optional nonnegative likelihood masses. Zero removes
+a row. Nonunit weights select marginal slices in MCMC.}
+
+\item{fixed_gamma, fixed_sigma}{Optional fixed shape and baseline scale.}
 }
 \value{
 An object with classes "\code{exalStaticMCMC}" and
