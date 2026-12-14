@@ -48,7 +48,7 @@ pexal <- function(q, p0 = 0.5, mu = 0, sigma = 1, gamma = 0, lower.tail = TRUE, 
 #'
 #' Vectorized over `p`.
 #'
-#' @param p Numeric vector of probabilities in (0, 1).
+#' @param p Numeric vector of probabilities in (0, 1), or their logs when log.p is TRUE.
 #' @inheritParams pexal
 #'
 #' @return Numeric vector of quantiles (same length as `p`).

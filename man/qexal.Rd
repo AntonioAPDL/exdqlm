@@ -15,7 +15,7 @@ qexal(
 )
 }
 \arguments{
-\item{p}{Numeric vector of probabilities in (0, 1).}
+\item{p}{Numeric vector of probabilities in (0, 1), or their logs when log.p is TRUE.}
 
 \item{p0}{Probability level used in the quantile parametrization. Scalar in (0, 1). Default \code{0.5}.}
 

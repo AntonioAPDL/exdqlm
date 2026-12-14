@@ -100,7 +100,7 @@ void compute_gamma_bounds(double p0, double &L, double &U) {
 
 // [[Rcpp::export(name = "get_gamma_bounds_cpp")]]
 NumericVector get_gamma_bounds(double p0) {
-    if (p0 <= 0 || p0 >= 1) {
+    if (!(p0>0 && p0<1)) {
         stop("Error: p0 must be in the range (0,1).");
     }
 
@@ -111,7 +111,7 @@ NumericVector get_gamma_bounds(double p0) {
 }
 
 void validate_and_compute_parameters(double gamma, double p0, double &p, double &alpha) {
-    if (p0 <= 0 || p0 >= 1) {
+    if (!(p0>0 && p0<1)) {
         stop("Error: p0 must be in the range (0,1).");
     }
 
@@ -119,14 +119,14 @@ void validate_and_compute_parameters(double gamma, double p0, double &p, double 
     compute_gamma_bounds(p0, L, U);
 
     // Allow gamma = 0 explicitly
-    if (std::abs(gamma) < 1e-10) {
+    if (gamma == 0.0) {
         p = p0;
         alpha = 0.0;
         return;
     }
 
     // Ensure gamma is in valid range
-    if (gamma < L || gamma > U) {
+    if (!std::isfinite(gamma) || gamma <= L || gamma >= U) {
         std::ostringstream oss;
         oss << "gamma out of bounds: gamma=" << gamma << ", allowed=(" << L << ", " << U << ").";
         Rcpp::stop(oss.str());
@@ -135,141 +135,112 @@ void validate_and_compute_parameters(double gamma, double p0, double &p, double 
     // Compute p and alpha
     double g_val = g_gamma(gamma);
     p = (gamma < 0) + (p0 - (gamma < 0)) / g_val;
+    if (!(p>0 && p<1)) stop("Shape too close to boundary");
     alpha = std::abs(gamma) / ((gamma > 0) - p);
 }
 
 
-// Compute the GAL density for standard case (mu = 0, sigma = 1)
-double gal_density(double x, double p, double alpha) {
-    if (alpha < 0) {
-        return gal_density(-x, 1 - p, -alpha);
+// Positive half-normal shift after reflection. Work with scaled tails so
+// the terms exp(b^2/2) Phi(-b) never overflow individually.
+namespace {
+double gal_scaled(double x) {
+    if (x < 30) return R::pnorm(-x,0.,1.,true,true)+0.5*x*x;
+    const double t = 1/(x*x);
+    return -0.91893853320467274178 - std::log(x) +
+        std::log1p(t*(-1+t*(3+t*(-15+t*(105+t*(-945+10395*t))))));
+}
+
+double gal_add(double a, double b) {
+    if (a==-INF || b==-INF) return std::max(a,b);
+    return std::max(a,b) + std::log1p(std::exp(-std::abs(a-b)));
+}
+
+double gal_complement(double a) {
+    return a < -M_LN2 ? std::log1p(-std::exp(a)) : std::log(-std::expm1(a));
+}
+
+double gal_value(double z, double p, double h, bool lower, bool density) {
+    if (std::isnan(z)) return z;
+    if (!std::isfinite(z)) return density || ((z<0)==lower) ? -INF : 0;
+    if (h<0) return gal_value(-z,1-p,-h,!lower,density);
+    const double q = 1-p;
+    if (h==0) {
+        if (density) return std::log(p)+std::log(q)+(z<0 ? q : -p)*z;
+        const double log_tail = z<=0 ? std::log(p)+q*z : std::log(q)-p*z;
+        return (z<=0)==lower ? log_tail : gal_complement(log_tail);
     }
-    if (std::abs(alpha) < EPSILON) {
-        // When alpha = 0, revert to AL density
-        return (x >= 0) ? p * (1 - p) * std::exp(-p * x) : p * (1 - p) * std::exp((1 - p) * x);
+    const double d=q*h, b=p*h;
+    if (z<=0) {
+        const double left = M_LN2+std::log(p)+gal_scaled(d)+q*z;
+        if (density) return left+std::log(q);
+        return lower ? left : gal_complement(left);
     }
-
-    double phi1 = normal_cdf(x / alpha - p * alpha) - normal_cdf(-p * alpha);
-    double phi2 = normal_cdf((p - 1) * alpha - x / alpha * ((x / alpha) >= 0));
-
-    double term1 = phi1 * std::exp(-p * x + 0.5 * (p * alpha) * (p * alpha)) * ((x / alpha) >= 0);
-    double term2 = phi2 * std::exp(-(p - 1) * x + 0.5 * ((p - 1) * alpha) * ((p - 1) * alpha));
-
-    return 2.0 * p * (1 - p) * (term1 + term2);
+    const double w=z/h;
+    // A and B are the half-normal integrals on either side of w.
+    const double a=gal_scaled(w+d)-0.5*w*w;
+    const double c=R::pnorm(w-b,0.,1.,true,true);
+    const double v=w<=b ? gal_scaled(b-w)-0.5*w*w : 0.5*b*b-p*z+c;
+    const double diff=w<=b ? gal_scaled(b)-p*z-v : R::pnorm(-b,0.,1.,true,true)-c;
+    const double part=diff<0 ? v+gal_complement(diff) : -INF;
+    if (density) return M_LN2+std::log(p)+std::log(q)+gal_add(a,part);
+    // Survival = 2 [ Q(w) - p A + q B ].
+    const double u=gal_scaled(w);
+    const double remainder=std::isfinite(u) ?
+        u+gal_complement(std::log(p)+gal_scaled(w+d)-u)-0.5*w*w : -INF;
+    const double right=M_LN2+gal_add(remainder,std::log(q)+part);
+    return lower ? gal_complement(right) : right;
+}
 }
 
 // [[Rcpp::export(name = "dexal_cpp")]]
 double dexal(double x, double p0 = 0.5, double mu = 0.0, double sigma = 1.0, double gamma = 0.0, bool log_ = false) {
-    if (sigma <= 0) {
-        stop("Error: sigma must be strictly positive.");
-    }
-
+    if (!(sigma>0) || !std::isfinite(sigma)) stop("Error: sigma must be strictly positive and finite.");
     double p, alpha;
-    validate_and_compute_parameters(gamma, p0, p, alpha);
-
-    double y = (x - mu) / sigma;
-    double density = gal_density(y, p, alpha) / sigma;
-
-    return log_ ? std::log(density) : density;
-}
-
-
-// Compute the GAL CDF for standard case (mu = 0, sigma = 1)
-double gal_cdf(double t, double p, double alpha) {
-    if (alpha < 0) {
-        return 1 - gal_cdf(-t, 1 - p, -alpha);
-    }
-    if (std::abs(alpha) < 1e-10) {
-        // When alpha = 0, revert to AL CDF
-        return (t < 0) ? (p * std::exp((1 - p) * t)) : (1 - (1 - p) * std::exp(-p * t));
-    }
-
-    double phi1 = normal_cdf(-(1 - p) * alpha - t / alpha * ((t / alpha) >= 0) );
-    double phi2 = normal_cdf(-p * alpha);
-    double phi3 = normal_cdf(t / alpha - p * alpha);
-
-    double term1 = 2 * p * std::exp(0.5 * (1 - p) * (1 - p) * alpha * alpha + (1 - p) * t) * phi1;
-    double term2 = 2 * (1 - p) * std::exp(0.5 * p * p * alpha * alpha - p * t) * (phi2 - phi3);
-    double term3 = 2 * normal_cdf(t / alpha) - 1;
-
-    return term1 + (term2 + term3)*((t / alpha) >= 0);
+    validate_and_compute_parameters(gamma,p0,p,alpha);
+    const double l=gal_value((x-mu)/sigma,p,alpha,true,true)-std::log(sigma);
+    return log_ ? l : std::exp(l);
 }
 
 // [[Rcpp::export(name = "pexal_cpp")]]
 double pexal(double q, double p0 = 0.5, double mu = 0.0, double sigma = 1.0, double gamma = 0.0, bool lower_tail = true, bool log_p = false) {
-    if (sigma <= 0) {
-        stop("Error: sigma must be strictly positive.");
-    }
-
+    if (!(sigma>0) || !std::isfinite(sigma)) stop("Error: sigma must be strictly positive and finite.");
     double p, alpha;
-    validate_and_compute_parameters(gamma, p0, p, alpha);
-
-    double y = (q - mu) / sigma;
-    double cdf_value = gal_cdf(y, p, alpha);
-
-    if (!lower_tail) {
-        cdf_value = 1.0 - cdf_value;
-    }
-    if (log_p) {
-        cdf_value = std::log(cdf_value);
-    }
-
-    return cdf_value;
-}
-
-// Bisection method to numerically solve for the quantile function
-double find_quantile(double prob, double p0, double mu, double sigma, double gamma, double tol = 1e-8, int max_iter = 10000000) {
-    double L = mu - 5 * sigma, U = mu + 5 * sigma;  // Initial search bounds
-    double mid, cdf_mid;
-
-    // Convert gamma to p and alpha
-    double p_calc, alpha;
-    validate_and_compute_parameters(gamma, p0, p_calc, alpha);
-
-    // If alpha = 0 (AL case), use explicit AL quantile function
-    if (std::abs(alpha) < EPSILON) {
-        return (prob < p_calc) ? mu + sigma * std::log(prob / (p_calc)) / (1 - p_calc) :
-                                 mu - sigma * std::log((1 - prob) / (1-p_calc) ) / p_calc;
-    }
-
-    // Bisection method to find inverse CDF
-    for (int i = 0; i < max_iter; i++) {
-        mid = (L + U) / 2.0;
-        cdf_mid = gal_cdf((mid - mu) / sigma, p_calc, alpha);
-
-        if (std::abs(cdf_mid - prob) < tol) {
-            return mid;  // Solution found
-        }
-        if (cdf_mid < prob) {
-            L = mid;
-        } else {
-            U = mid;
-        }
-    }
-
-    Rcpp::warning("qexal: Bisection method did not converge. Try increasing `max_iter` or adjusting `tol`.");
-    return NA_REAL; // Fallback return
+    validate_and_compute_parameters(gamma,p0,p,alpha);
+    const double l=gal_value((q-mu)/sigma,p,alpha,lower_tail,false);
+    return log_p ? l : std::exp(l);
 }
 
 // [[Rcpp::export(name = "qexal_cpp")]]
 double qexal(double prob, double p0 = 0.5, double mu = 0.0, double sigma = 1.0, double gamma = 0.0, bool lower_tail = true, bool log_p = false) {
-    if (sigma <= 0) {
-        stop("Error: sigma must be strictly positive.");
+    if (!(sigma>0) || !std::isfinite(sigma)) stop("Error: sigma must be strictly positive and finite.");
+    if (!std::isfinite(prob) || (log_p ? prob>=0 : !(prob>0 && prob<1)))
+        stop("Supply a probability strictly between zero and one or its log.");
+    double p, alpha;
+    validate_and_compute_parameters(gamma,p0,p,alpha);
+    double target=log_p ? prob : std::log(prob);
+    if (target>-M_LN2) {
+        target=gal_complement(target);
+        lower_tail=!lower_tail;
     }
-    if (prob <= 0 || prob >= 1) {
-        stop("Error: prob must be in the range (0,1).");
+    if (target==std::log(lower_tail ? p0 : 1-p0)) return mu;
+    const auto below=[&](double t) {
+        const double a=gal_value(t,p,alpha,lower_tail,false);
+        if (std::isnan(a)) stop("Nonfinite exAL inversion");
+        return lower_tail ? a<target : a>target;
+    };
+    double l=-1, r=1;
+    while (below(r) && std::isfinite(r)) r*=2;
+    while (!below(l) && std::isfinite(l)) l*=2;
+    if (!std::isfinite(l) || !std::isfinite(r)) stop("Quantile outside floating-point range");
+    for (int j=0;j<180;++j) {
+        const double mid=l/2+r/2;
+        if (mid==l || mid==r || r-l<=1e-13*(1+std::abs(mid))) return mu+sigma*mid;
+        if (below(mid)) l=mid;
+        else r=mid;
     }
-
-    // Adjust tail probability if needed
-    if (!lower_tail) {
-        prob = 1.0 - prob;
-    }
-    if (log_p) {
-        prob = std::exp(prob);
-    }
-
-    return find_quantile(prob, p0, mu, sigma, gamma);
+    stop("exAL quantile bracket failed to contract");
 }
+
 // Function to generate Half-Normal(0,1) samples
 double half_normal_sample() {
     return std::abs(R::rnorm(0.0, 1.0));
