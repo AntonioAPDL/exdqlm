@@ -71,8 +71,14 @@
   if (!is.finite(tau0) || tau0 <= 0) stop("beta_prior_controls$tau0 must be > 0.")
   if (!is.finite(nu) || nu <= 0) stop("beta_prior_controls$nu must be > 0.")
 
-  has_s <- !is.null(ctrl$s)
-  has_s2 <- !is.null(ctrl$s2)
+  has_s <- has_input("s") && !is.null(ctrl[["s"]])
+  has_s2 <- has_input("s2") && !is.null(ctrl[["s2"]])
+  if (has_s && (!is.numeric(ctrl$s) || length(ctrl$s) != 1L ||
+               !is.finite(ctrl$s) || ctrl$s <= 0)) stop("Slab scale s must be positive.")
+  ctrl$rhs_vb <- match.arg(.static_prior_or(ctrl$rhs_vb, "laplace_delta"),
+                           c("laplace_delta", "gaussian"))
+  if (prior_type == "rhs_ns" && ctrl$rhs_vb != "laplace_delta")
+    stop("rhs_vb is only available for the normalized RHS.")
   s_val <- if (has_s) as.numeric(ctrl$s)[1] else NA_real_
   s2_val <- if (has_s2) as.numeric(ctrl$s2)[1] else NA_real_
   if (has_s2) {
@@ -421,47 +427,21 @@
   d2_tau_prior <- -4 * s_tau * (1 - s_tau)
   d2_kap_prior <- -(ctrl$nu * ctrl$s2) / 2 * r
 
-  for (a in seq_len(k)) {
-    j <- idx[a]
-    uj <- eta_lambda[j]
-    Sj <- beta2[j]
-    logt <- -2 * (uj + eta_tau)
-    t <- .static_rhs_safe_exp(logt)
-    logg <- .static_rhs_logsumexp2(logt, logr)
-    w_t <- .static_rhs_safe_exp(logt - logg)
-    w_r <- .static_rhs_safe_exp(logr - logg)
-    a_wr <- w_t * w_r
-
-    h11_log <- 2 * a_wr
-    h12_log <- 2 * a_wr
-    h13_log <- -a_wr
-    h22_log <- 2 * a_wr
-    h23_log <- -a_wr
-    h33_log <- 0.5 * a_wr
-
-    h11_g <- -0.5 * Sj * (4 * t)
-    h12_g <- -0.5 * Sj * (4 * t)
-    h22_g <- -0.5 * Sj * (4 * t)
-    h33_g <- -0.5 * Sj * r
-
-    sj <- stats::plogis(2 * uj)
-    d2_lam_prior <- -4 * sj * (1 - sj)
-
-    ia <- a
-    H[ia, ia] <- H[ia, ia] + h11_log + h11_g + d2_lam_prior
-    H[ia, itau] <- H[ia, itau] + h12_log + h12_g
-    H[itau, ia] <- H[ia, itau]
-    H[ia, ikap] <- H[ia, ikap] + h13_log
-    H[ikap, ia] <- H[ia, ikap]
-    H[itau, itau] <- H[itau, itau] + h22_log + h22_g
-    H[itau, ikap] <- H[itau, ikap] + h23_log
-    H[ikap, itau] <- H[itau, ikap]
-    H[ikap, ikap] <- H[ikap, ikap] + h33_log + h33_g
-  }
-
-  H[itau, itau] <- H[itau, itau] + d2_tau_prior
-  H[ikap, ikap] <- H[ikap, ikap] + d2_kap_prior
-  H <- 0.5 * (H + t(H))
+  # The local-local block is diagonal. Sum the two shared directions
+  # without a per-coordinate allocation of the full Hessian.
+  j <- seq_len(k)
+  logt <- -2*(eta_lambda[idx] + eta_tau)
+  t <- .static_rhs_safe_exp(logt)
+  w <- stats::plogis(logt - logr)
+  wr <- w*(1 - w)
+  local <- 2*(wr - beta2[idx]*t)
+  sj <- stats::plogis(2*eta_lambda[idx])
+  H[cbind(j,j)] <- local - 4*sj*(1 - sj)
+  H[j,itau] <- H[itau,j] <- local
+  H[j,ikap] <- H[ikap,j] <- -wr
+  H[itau,itau] <- sum(local) + d2_tau_prior
+  H[itau,ikap] <- H[ikap,itau] <- -sum(wr)
+  H[ikap,ikap] <- sum(wr - beta2[idx]*r)/2 + d2_kap_prior
   list(H = H, idx = idx)
 }
 
@@ -474,14 +454,17 @@
     R <- try(chol(KK), silent = TRUE)
     if (!inherits(R, "try-error")) {
       inv <- chol2inv(R)
-      return(list(inv = inv, logdet = 2 * sum(log(diag(R)))))
+      return(list(inv = inv, logdet = 2 * sum(log(diag(R))), jitter = jitter))
     }
     jitter <- if (tt == 1L) max(var_floor, 1e-16) else jitter * 10
   }
-  KK <- K + diag(max(1e-16, var_floor), d)
-  ev <- eigen(KK, symmetric = TRUE, only.values = TRUE)$values
-  ev <- pmax(ev, 1e-300)
-  list(inv = solve(KK), logdet = sum(log(ev)))
+  # An indefinite inverse is never a covariance. Use a uniformly shifted
+  # precision and expose the shift for the approximate Laplace block.
+  ev <- eigen(K, symmetric = TRUE, only.values = TRUE)$values
+  jitter <- max(var_floor, sqrt(.Machine$double.eps) * max(1, abs(ev))) - min(ev)
+  diag(K) <- diag(K) + jitter
+  R <- chol(K)
+  list(inv = chol2inv(R), logdet = 2 * sum(log(diag(R))), jitter = jitter)
 }
 
 .static_rhs_embed_sigma_full <- function(Sigma_active, idx, p, var_floor) {
@@ -510,6 +493,8 @@
   if (length(lam0) != p) stop("beta_prior_controls$init_lambda must be scalar or length p.")
   tau0 <- as.numeric(ctrl$init_tau)[1]
   c20 <- if (!is.null(ctrl$init_c2)) ctrl$init_c2 else ctrl$s2
+  var_init <- rep(if (identical(ctrl$rhs_vb, "gaussian")) 0.1 else ctrl$var_floor, p + 2L)
+  if (!is.null(ctrl$zeta2_fixed)) var_init[p + 2L] <- 0
   list(
     p = p,
     shrink_intercept = ctrl$shrink_intercept,
@@ -517,8 +502,8 @@
     eta_lambda_hat = log(lam0),
     eta_tau_hat = log(pmax(tau0, 1e-16)),
     eta_c_hat = log(pmax(c20, 1e-16)),
-    Sigma_full = diag(ctrl$var_floor, p + 2L),
-    Sigma_diag = rep(ctrl$var_floor, p + 2L),
+    Sigma_full = diag(var_init),
+    Sigma_diag = var_init,
     iter = 0L,
     freeze_tau = FALSE,
     update_tau_only = FALSE,
@@ -558,17 +543,18 @@
   var_kap <- max(Sigma_full[p + 2L, p + 2L], 0)
   if (!is.null(ctrl$zeta2_fixed)) var_kap <- 0
   r_hat <- .static_rhs_safe_exp(-mu_c)
-  prec <- numeric(p)
-  for (j in seq_len(p)) {
-    if (!isTRUE(ctrl$shrink_intercept) && j == 1L) {
-      prec[j] <- ctrl$intercept_prec
-      next
+  j <- .static_rhs_active_idx(p, ctrl$shrink_intercept)
+  prec <- rep(ctrl$intercept_prec,p)
+  if (length(j)) {
+    v_sum <- pmax(0, diag(Sigma_full)[j] + Sigma_full[p + 1L, p + 1L] +
+                    2*Sigma_full[j, p + 1L])
+    logt <- -2*(mu_lam[j] + mu_tau)
+    if (identical(ctrl$rhs_vb, "gaussian")) {
+      prec[j] <- exp(logt + 2*v_sum) + exp(-mu_c + var_kap/2)
+    } else {
+      t_hat <- .static_rhs_safe_exp(logt)
+      prec[j] <- t_hat*(1 + 2*v_sum) + r_hat*(1 + var_kap/2)
     }
-    t_hat <- .static_rhs_safe_exp(-2 * (mu_lam[j] + mu_tau))
-    v_sum <- Sigma_full[j, j] + Sigma_full[p + 1L, p + 1L] + 2 * Sigma_full[j, p + 1L]
-    v_sum <- max(v_sum, 0)
-    delta <- 0.5 * (4 * t_hat * v_sum + r_hat * var_kap)
-    prec[j] <- t_hat + r_hat + delta
   }
   pmax(prec, 1e-16)
 }
@@ -738,7 +724,7 @@
 
 .static_rhs_maybe_warn_collapse <- function(rhs_summary, ctrl) {
   if (!isTRUE(ctrl$warn_on_collapse) || is.null(rhs_summary) || !isTRUE(rhs_summary$collapse_flag)) return(invisible(FALSE))
-  warning(rhs_summary$warning, call. = FALSE)
+  warning(.static_prior_or(rhs_summary$collapse_warning, rhs_summary$warning), call. = FALSE)
   invisible(TRUE)
 }
 
@@ -754,23 +740,33 @@
   sched <- .static_rhs_vb_schedule(state, ctrl, iter_now)
   tau_updated <- FALSE
 
-  if (isTRUE(sched$do_update)) {
+  if (identical(ctrl$rhs_vb, "gaussian")) {
+    if (isTRUE(sched$do_update)) {
+      state <- .static_rhs_gaussian_update(state, beta2, ctrl, sched)
+      eta_lam <- state$eta_lambda_hat
+      eta_tau <- state$eta_tau_hat
+      eta_c2 <- state$eta_c_hat
+      tau_updated <- !sched$tau_warmup
+    }
+  } else if (isTRUE(sched$do_update)) {
     update_tau_only <- isTRUE(sched$update_tau_only)
     for (inner in seq_len(ctrl$n_inner)) {
       if (!isTRUE(update_tau_only)) {
-        for (j in active_idx) {
-          f_j <- function(eta_j) {
-            et <- eta_lam
-            et[j] <- eta_j
-            .static_rhs_obj_eta(et, eta_tau, eta_c2, beta2, ctrl)
-          }
-          eta_lam[j] <- .static_rhs_opt_1d_mode(
-            f_j,
-            lo = ctrl$eta_bounds$lambda[1],
-            hi = ctrl$eta_bounds$lambda[2],
-            eta0 = eta_lam[j]
-          )
+        # The local conditional log-kernel as a function of l=log lambda
+        # is softplus(2l+2t-c)/2 - softplus(2l) - B exp(-2(l+t))/2.
+        # Its score has a unique positive root in lambda^2 by Descartes'
+        # rule when B>0. Solve all coordinates together on their bounds.
+        lo <- rep(ctrl$eta_bounds$lambda[1],length(active_idx))
+        hi <- rep(ctrl$eta_bounds$lambda[2],length(active_idx))
+        for (jj in seq_len(44L)) {
+          mid <- (lo + hi)/2
+          u <- 2*(mid + eta_tau)
+          positive <- stats::plogis(u - eta_c2) - 2*stats::plogis(2*mid) +
+            beta2[active_idx]*exp(-u) > 0
+          lo[positive] <- mid[positive]
+          hi[!positive] <- mid[!positive]
         }
+        eta_lam[active_idx] <- (lo + hi)/2
       }
 
       if (!isTRUE(sched$tau_warmup)) {
@@ -799,6 +795,7 @@
     free <- seq_len(nrow(hess$H))
     if (!is.null(ctrl$zeta2_fixed)) free <- free[-length(free)]
     invK <- .static_rhs_inv_spd_with_jitter(-hess$H[free, free, drop = FALSE], ctrl$var_floor)
+    state$curvature_shift <- invK$jitter
     active_cov <- matrix(0, nrow(hess$H), nrow(hess$H))
     active_cov[free, free] <- invK$inv
     Sigma_full <- .static_rhs_embed_sigma_full(active_cov, idx = hess$idx, p = p, var_floor = ctrl$var_floor)
@@ -813,7 +810,7 @@
   state$freeze_tau <- isTRUE(sched$tau_warmup)
   state$update_tau_only <- isTRUE(sched$update_tau_only)
   state$tau_update_count <- as.integer(.static_prior_or(state$tau_update_count, 0L)) + if (tau_updated) 1L else 0L
-  state$has_post_warmup_tau_update <- isTRUE(.static_prior_or(state$has_post_warmup_tau_update, FALSE) || tau_updated)
+  state$has_post_warmup_tau_update <- !length(active_idx) || isTRUE(.static_prior_or(state$has_post_warmup_tau_update, FALSE) || tau_updated)
   state$last_schedule <- c(
     sched,
     list(
@@ -831,7 +828,20 @@
   eta_lam <- as.numeric(state$eta_lambda_hat)
   eta_tau <- as.numeric(state$eta_tau_hat)
   eta_c2 <- as.numeric(state$eta_c_hat)
-  f0 <- .static_rhs_obj_eta(eta_lam, eta_tau, eta_c2, beta2, ctrl)
+  idx <- .static_rhs_active_idx(p, ctrl$shrink_intercept)
+  intercept <- if (ctrl$shrink_intercept) 0 else
+    (log(ctrl$intercept_prec/(2*pi)) - ctrl$intercept_prec * beta2[1])/2
+  if (!length(idx)) return(intercept)
+  if (identical(ctrl$rhs_vb, "gaussian")) {
+    z <- .static_rhs_gaussian_params(state, ctrl)
+    return(intercept + .static_rhs_gaussian_eval(z$m, z$S, beta2[idx], ctrl, FALSE)$value)
+  }
+  # The log-kernel used by slice updates omits normalizing constants and
+  # any intercept excluded from the hierarchy. Include both in the proxy.
+  constant <- (length(idx)+1)*log(2/pi) - log(ctrl$tau0) - length(idx)*log(2*pi)/2
+  if (is.null(ctrl$zeta2_fixed))
+    constant <- constant + (ctrl$nu/2)*log(ctrl$nu*ctrl$s2/2) - lgamma(ctrl$nu/2)
+  f0 <- intercept + constant + .static_rhs_obj_eta(eta_lam, eta_tau, eta_c2, beta2, ctrl)
   hess <- .static_rhs_hess_active(eta_lam, eta_tau, eta_c2, beta2, ctrl)
   act <- c(hess$idx, p + 1L, p + 2L)
   Sigma_full <- state$Sigma_full
@@ -871,9 +881,12 @@
 
   for (j in .static_rhs_active_idx(length(beta2), ctrl$shrink_intercept)) {
     log_density_j <- function(eta_j) {
-      et <- eta_lam
-      et[j] <- eta_j
-      .static_rhs_logtarget_eta(et, eta_tau, eta_c2, beta2, ctrl)
+      u <- 2*(eta_j + eta_tau)
+      # On the declared finite log bounds, all other coordinates are
+      # additive constants in this one-dimensional slice.
+      z <- u - eta_c2
+      (max(z,0) + log1p(exp(-abs(z))) - beta2[j]*exp(-u))/2 -
+        max(2*eta_j,0) - log1p(exp(-abs(2*eta_j)))
     }
     eta_lam[j] <- .exdqlm_uni_slice_bounded(
         x0 = eta_lam[j],
@@ -1031,15 +1044,16 @@
     xi = xi0,
     zeta2 = zeta0,
     a_lambda = rep(1, p),
-    b_lambda = rep(1, p) / pmax(lam0^2, floor),
+    b_lambda = pmax(lam0^2, floor),
     a_nu = rep(1, p),
     b_nu = rep(1, p),
     a_tau = a_tau,
-    b_tau = a_tau / pmax(tau0^2, floor),
+    b_tau = a_tau * pmax(tau0^2, floor),
     a_xi = a_xi,
-    b_xi = a_xi / xi0,
+    b_xi = a_xi * xi0,
     a_zeta = if (!is.null(ctrl$zeta2_fixed)) NA_real_ else as.numeric(ctrl$a_zeta)[1],
-    b_zeta = if (!is.null(ctrl$zeta2_fixed)) NA_real_ else as.numeric(ctrl$b_zeta)[1],
+    b_zeta = if (!is.null(ctrl$zeta2_fixed)) NA_real_ else if (!is.null(ctrl$init_c2))
+      as.numeric(ctrl$a_zeta)[1] * zeta0 else as.numeric(ctrl$b_zeta)[1],
     iter = 0L,
     freeze_tau = FALSE,
     update_tau_only = FALSE,
@@ -1291,7 +1305,7 @@
   state$freeze_tau <- isTRUE(sched$tau_warmup)
   state$update_tau_only <- isTRUE(sched$update_tau_only)
   state$tau_update_count <- as.integer(.static_prior_or(state$tau_update_count, 0L)) + if (tau_updated) 1L else 0L
-  state$has_post_warmup_tau_update <- isTRUE(.static_prior_or(state$has_post_warmup_tau_update, FALSE) || tau_updated)
+  state$has_post_warmup_tau_update <- !length(active_idx) || isTRUE(.static_prior_or(state$has_post_warmup_tau_update, FALSE) || tau_updated)
   state$last_schedule <- c(
     sched,
     list(
@@ -1404,6 +1418,7 @@
     e_log_intercept <- 0.5 * (log(prec0) - log(2 * pi)) - 0.5 * prec0 * beta2[1L]
   }
 
+  if (!length(active_idx)) return(as.numeric(e_log_intercept))
   as.numeric(e_log_joint + h_latent + e_log_intercept)
 }
 
@@ -1467,19 +1482,19 @@
   state$zeta2 <- zeta2
 
   state$a_lambda <- rep(1, p)
-  state$b_lambda <- 1 / pmax(lambda2, floor)
+  state$b_lambda <- pmax(lambda2, floor)
   state$a_nu <- rep(1, p)
-  state$b_nu <- 1 / pmax(nu, floor)
+  state$b_nu <- pmax(nu, floor)
   state$a_tau <- max((m_active + 1) / 2, floor)
-  state$b_tau <- state$a_tau / pmax(tau2, floor)
+  state$b_tau <- state$a_tau * pmax(tau2, floor)
   state$a_xi <- 1
-  state$b_xi <- 1 / pmax(xi, floor)
+  state$b_xi <- pmax(xi, floor)
   if (isTRUE(state$zeta2_is_fixed)) {
     state$a_zeta <- NA_real_
     state$b_zeta <- NA_real_
   } else {
     state$a_zeta <- max(as.numeric(ctrl$a_zeta)[1] + m_active / 2, floor)
-    state$b_zeta <- state$a_zeta / pmax(zeta2, floor)
+    state$b_zeta <- state$a_zeta * pmax(zeta2, floor)
   }
 
   state <- .static_rhs_ns_recompute_moments(state, ctrl)
@@ -1595,7 +1610,7 @@
 }
 
 .static_beta_prior_make <- function(beta_prior = c("ridge", "rhs", "rhs_ns"), p, b0, V0, beta_prior_controls = NULL,
-                                    warn_rhs_b0 = FALSE, warn_rhs_V0 = FALSE) {
+                                    warn_rhs_b0 = FALSE, warn_rhs_V0 = FALSE, mcmc_burn = NULL) {
   beta_prior <- .static_match_beta_prior(beta_prior)
   V0_inv <- tryCatch(solve(V0), error = function(e) solve(V0 + 1e-8 * diag(ncol(V0))))
   logdetV0 <- as.numeric(determinant(V0, logarithm = TRUE)$modulus)
@@ -1631,6 +1646,14 @@
   }
 
   if (identical(beta_prior, "rhs_ns")) {
+    # A deterministic tau held beyond burn-in is not a posterior draw.
+    mc_ctrl <- ctrl
+    if (!is.null(mcmc_burn)) {
+      if (length(mcmc_burn) != 1L || !is.finite(mcmc_burn) || mcmc_burn < 0)
+        stop("Invalid burn-in for RHS_NS")
+      mc_ctrl$freeze_tau_warmup_iters <- min(ctrl$freeze_tau_warmup_iters, as.integer(mcmc_burn))
+      ctrl$mcmc_freeze_tau_iters <- mc_ctrl$freeze_tau_warmup_iters
+    }
     return(list(
       type = beta_prior,
       controls = ctrl,
@@ -1645,7 +1668,7 @@
         list(Prec = diag(prec, p), h = rep(0, p), prec_diag = prec)
       },
       update_vb = function(state, qbeta) .static_rhs_ns_update_vb(state, qbeta, ctrl),
-      update_mcmc = function(state, beta, ...) .static_rhs_ns_update_mcmc(state, beta, ctrl),
+      update_mcmc = function(state, beta, ...) .static_rhs_ns_update_mcmc(state, beta, mc_ctrl),
       elbo_vb = function(state, qbeta) .static_rhs_ns_elbo_vb(state, qbeta, ctrl),
       summary_vb = function(state) .static_rhs_ns_summary_vb(state, ctrl),
       summary_mcmc = function(state, beta = NULL) .static_rhs_ns_summary_mcmc(state, ctrl, beta = beta)
@@ -1681,6 +1704,9 @@
       lam <- .static_rhs_safe_exp(state$eta_lambda_hat[idx])
       collapse_diag <- .static_prior_or(state$collapse_diag, list())
       list(
+        rhs_vb = ctrl$rhs_vb,
+        curvature_shift = .static_prior_or(state$curvature_shift, 0),
+        stalled = isTRUE(state$gaussian_stalled),
         tau = .static_rhs_safe_exp(state$eta_tau_hat),
         log_tau = as.numeric(state$eta_tau_hat)[1],
         c2 = .static_rhs_safe_exp(state$eta_c_hat),
@@ -1764,4 +1790,125 @@
       )
     }
   )
+}
+# Optional full Gaussian q(log lambda, log tau, log c^2), on unbounded logs.
+# All precision moments are exact lognormal moments. The only quadratures
+# are univariate softplus expectations, including the normalization term
+# of beta's Gaussian density. Differentiate the discretized objective.
+.static_rhs_gh <- local({
+  n <- 32L
+  M <- matrix(0, n, n)
+  j <- seq_len(n - 1L)
+  M[cbind(j, j + 1L)] <- sqrt(j)
+  ev <- eigen(M + t(M), symmetric = TRUE)
+  list(z = ev$values, w = ev$vectors[1L, ]^2)
+})
+
+.static_rhs_softplus <- function(m, v, derivative = TRUE) {
+  sd <- sqrt(pmax(v, 0))
+  U <- m + tcrossprod(sd, .static_rhs_gh$z)
+  w <- .static_rhs_gh$w
+  value <- drop((pmax(U, 0) + log1p(exp(-abs(U)))) %*% w)
+  if (!derivative) return(list(value = value))
+  P <- stats::plogis(U)
+  dm <- drop(P %*% w)
+  dv <- drop(P %*% (w * .static_rhs_gh$z))/(2 * pmax(sd, 1e-8))
+  small <- sd < 1e-8
+  dv[small] <- dm[small]*(1 - dm[small])/2
+  list(value = value, dm = dm, dv = dv)
+}
+
+.static_rhs_gaussian_params <- function(state, ctrl) {
+  i <- .static_rhs_active_idx(state$p, ctrl$shrink_intercept)
+  j <- c(i, state$p + 1L, if (is.null(ctrl$zeta2_fixed)) state$p + 2L)
+  m <- c(state$eta_lambda_hat, state$eta_tau_hat, state$eta_c_hat)
+  list(i = i, j = j, m = m[j], S = state$Sigma_full[j, j, drop = FALSE])
+}
+
+.static_rhs_gaussian_eval <- function(m, S, beta2, ctrl, derivative = TRUE) {
+  k <- length(beta2)
+  j <- seq_len(k)
+  it <- k + 1L
+  ic <- k + 2L
+  free <- is.null(ctrl$zeta2_fixed)
+  u <- m[j] + m[it]
+  vu <- diag(S)[j] + S[it, it] + 2 * S[j, it]
+  c0 <- if (free) m[ic] else log(ctrl$zeta2_fixed)
+  vc <- if (free) S[ic, ic] else 0
+  vdiff <- vc + 4*vu - if (free) 4*(S[j, ic] + S[it, ic]) else 0
+  soft <- .static_rhs_softplus(c0 - 2*u, vdiff, derivative)
+  a <- exp(-2*u + 2*vu)
+  b <- exp(-c0 + vc/2)
+  B <- beta2*a
+  scales <- c(j, it)
+  half <- .static_rhs_softplus(2*(m[scales] - c(rep(0,k),log(ctrl$tau0))),
+                               4*diag(S)[scales], derivative)
+  shape <- ctrl$nu/2
+  rate <- shape * ctrl$s2
+  value <- sum(soft$value - c0 - log(2*pi) - B - beta2*b)/2 +
+    sum(log(2/pi) + m[scales] - half$value) - log(ctrl$tau0) +
+    sum(log(diag(chol(S)))) + length(m)*(1 + log(2*pi))/2
+  if (free) value <- value + shape*(log(rate) - c0) - lgamma(shape) - rate*b
+  if (!derivative) return(list(value = value))
+
+  # dS is the symmetric covariance derivative of E log p, excluding entropy.
+  g <- B - soft$dm
+  dm <- c(g, sum(g)) + 1 - 2*half$dm
+  H <- matrix(0, length(m), length(m))
+  h <- 2*soft$dv - B
+  H[j, it] <- H[it, j] <- h
+  H[cbind(scales, scales)] <- c(h, sum(h)) - 4*half$dv
+  if (free) {
+    dm <- c(dm, sum(soft$dm - 1 + beta2*b)/2 - shape + rate*b)
+    H[j, ic] <- H[ic, j] <- -soft$dv
+    H[ic, it] <- H[it, ic] <- -sum(soft$dv)
+    H[ic, ic] <- sum(soft$dv/2 - beta2*b/4) - rate*b/2
+  }
+  list(value = value, dm = dm, dS = H)
+}
+
+.static_rhs_gaussian_update <- function(state, beta2, ctrl, sched) {
+  z <- .static_rhs_gaussian_params(state, ctrl)
+  if (!length(z$i)) return(state)
+  m <- z$m
+  S <- z$S
+  b <- beta2[z$i]
+  it <- length(b) + 1L
+  state$gaussian_stalled <- FALSE
+  for (inner in seq_len(ctrl$n_inner)) {
+    cur <- .static_rhs_gaussian_eval(m, S, b, ctrl)
+    if (!is.finite(cur$value)) stop("Nonfinite Gaussian RHS objective. Check initial scales.")
+    P <- chol2inv(chol(S))
+    # Convex combination in precision space. For a small enough positive
+    # step the direction is ascent and the trial covariance remains SPD.
+    alpha <- 1
+    repeat {
+      next_P <- (1 - alpha)*P - 2*alpha*cur$dS
+      R <- tryCatch(chol(next_P), error = function(e) NULL)
+      if (!is.null(R)) {
+        next_S <- chol2inv(R)
+        free <- if (sched$update_tau_only) it else if (sched$tau_warmup)
+          setdiff(seq_along(m),it) else seq_along(m)
+        next_m <- m
+        next_m[free] <- m[free] + alpha * drop(next_S[free,free,drop=FALSE] %*% cur$dm[free])
+        val <- .static_rhs_gaussian_eval(next_m, next_S, b, ctrl, FALSE)$value
+        if (is.finite(val) && val >= cur$value - 1e-12) {
+          S <- next_S
+          m <- next_m
+          break
+        }
+      }
+      alpha <- alpha/2
+      if (alpha < 2^-25) {
+        state$gaussian_stalled <- TRUE
+        break
+      }
+    }
+  }
+  state$eta_lambda_hat[z$i] <- m[seq_along(b)]
+  state$eta_tau_hat <- m[it]
+  if (is.null(ctrl$zeta2_fixed)) state$eta_c_hat <- m[it + 1L]
+  state$Sigma_full[z$j, z$j] <- S
+  state$Sigma_diag <- diag(state$Sigma_full)
+  state
 }
