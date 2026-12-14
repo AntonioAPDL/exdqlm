@@ -1682,6 +1682,7 @@ exalStaticLDVB <- function(
   stop_reason <- "max_iter"
   converged <- FALSE
   timing_totals["init_xi"] <- proc.time()[3] - t0
+  repairs <- list()
   for (iter in 1:max_iter) {
     iter_start_time <- if (isTRUE(ld_ctrl$profile_timing)) proc.time()[3] else NA_real_
     qbeta_elapsed <- qv_elapsed <- qs_elapsed <- ld_mode_elapsed <- NA_real_
@@ -1699,8 +1700,9 @@ exalStaticLDVB <- function(
     Xw <- X * sqrt(W)
     prior_sys <- beta_prior_obj$beta_system_vb(beta_state)
     V_inv <- crossprod(Xw) + prior_sys$Prec
-    Uc <- tryCatch(chol(V_inv), error = function(e) NULL)
-    if (is.null(Uc)) Uc <- chol(V_inv + 1e-10 * diag(p))
+    fac <- .readout_chol(V_inv)
+    Uc <- fac$U
+    if (!is.null(fac$repair)) repairs[[as.character(iter)]] <- fac$repair
     V_beta_new <- chol2inv(Uc)
 
     # m = V ( V0^{-1} b0 + X^T [ xi1 diag(E[1/v]) y - xi_lambda (E[1/v] * E[s]) - xi_A 1 ] )
@@ -2649,6 +2651,7 @@ exalStaticLDVB <- function(
       sigmagam_update_count_trace = cumsum(as.integer(sigmagam_update_performed_trace))
     ),
     diagnostics = list(
+      spd_repairs = repairs,
       elbo = elbo_trace,
       vb_trace = .exdqlm_make_vb_trace(
         iter = iter,

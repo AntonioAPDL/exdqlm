@@ -119,6 +119,7 @@
       (!is.null(refinement) && err>sm$node_tol)
     if(verbose && out$diagnostics$grid_warning)
       message("Under-resolved quadrature. Increase nodes or enable node_tol with larger max_nodes.")
+    out$diagnostics$spd_repairs <- fit$spd_repairs
     out$diagnostics$scale_stalled <- fit$scale_stalled
     out$diagnostics$shape_node_ess <- if(is.null(gfix)) 1/sum(fit$weights^2) else NA_real_
     out$diagnostics$affine_node_ess <- if(link=="affine") 1/sum(fit$affine$weights^2) else NA_real_

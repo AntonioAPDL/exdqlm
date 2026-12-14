@@ -34,6 +34,7 @@
   cpp <- .scale_backend()=="cpp"
   six <- if(cpp) cpp_scale_six else .scale_six
   logI <- if(cpp) .scale_logI_cpp else function(k,x,y) mapply(.scale_logI,k,x,y)
+  repairs <- list()
   scale_stalled <- FALSE
   K <- sm$nodes
   N <- sum(W); p <- ncol(X); b <- numeric(p); d <- numeric(if(link=="fixed")0 else ncol(Z))
@@ -73,7 +74,9 @@
     P <- pr$beta_system_vb(state)
     w <- rm*U*u
     if(is.null(dyn)) {
-    V <- chol2inv(chol(P$Prec+crossprod(X,W*w*X)))
+    fac <- .readout_chol(P$Prec+crossprod(X,W*w*X), legacy=FALSE)
+    if(!is.null(fac$repair)) repairs[[as.character(i)]] <- fac$repair
+    V <- chol2inv(fac$U)
     b <- drop(V%*%(P$h+crossprod(X,W*(w*y-rm*V1-L*h*u))))
     state <- pr$update_vb(state,list(m=b,V=V))
     e <- y-drop(X%*%b); ee <- e^2+rowSums((X%*%V)*X)
@@ -158,7 +161,7 @@
     old <- now
   }
   list(bound=bound,b=b,V=V,d=d,C=C,g=avg(g),s=avg(s),weights=wg,grid=g,k=k,chi=x,psi=z,
-       r=rp,scale_stalled=scale_stalled,iter=i,change=change,converged=done,prior=state,theta=theta,
+       r=rp,spd_repairs=repairs,scale_stalled=scale_stalled,iter=i,change=change,converged=done,prior=state,theta=theta,
        affine=if(link=="affine") list(nodes=J[,1], weights=wk),
        qv=list(chi=chi,psi=psi,E_v=v,E_inv_v=u),qs=list(mu=m,tau2=sd^2,E_s=h,E_s2=h2),
        xi=list(xi1=U,xi_A=V1,xi_lambda=L,zeta_lam=K1,xi_lambda2=T1,xi_A2=avg(si*A*A/B),xi_siginv=avg(si)))

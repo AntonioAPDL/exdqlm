@@ -144,6 +144,8 @@
     if (alpha <= 0) return(NA_real_)
     return(log(chi / 2) - digamma(alpha))
   }
+  if (abs(k) >= 500 || sqrt(chi)*sqrt(psi) >= 500)
+    return(.exal_centered_logmom(k, chi, psi, FALSE))
   z <- sqrt(chi * psi)
   h <- 1e-5
   logK <- function(nu) {
@@ -167,6 +169,8 @@
     if (alpha <= 0) return(NA_real_)
     return(psigamma(alpha, deriv = 1L))
   }
+  if (abs(k) >= 500 || sqrt(chi)*sqrt(psi) >= 500)
+    return(.exal_centered_logmom(k, chi, psi, TRUE))
   z <- sqrt(chi * psi)
   h <- 1e-4
   logK <- function(nu) {
@@ -497,4 +501,23 @@
     sigma = sigma,
     gamma = as.numeric(grid$gamma[idx])
   )
+}
+
+# Direct centered moments avoid subtracting nearly equal large log normalizers.
+.exal_centered_logmom <- function(k, chi, psi, variance=FALSE) {
+  z <- sqrt(chi)*sqrt(psi)
+  s <- max(abs(k), z)
+  h <- s*sqrt((k/s)^2 + (z/s)^2)
+  center <- if (k < 0) log(chi)-log(h-k) else log(h+k)-log(psi)
+  a <- if (k < 0) (h-k)/2 else z/(h+k)*z/2
+  b <- if (k > 0) (h+k)/2 else z/(h-k)*z/2
+  density <- function(w) {
+    d <- w/sqrt(h)
+    exp(-a*(expm1(-d)+d)-b*(expm1(d)-d))
+  }
+  moment <- function(j) stats::integrate(function(w) w^j*density(w),
+    -18,18,rel.tol=1e-11,abs.tol=1e-12)$value
+  mass <- moment(0)
+  m <- moment(1)/mass
+  if (variance) (moment(2)/mass-m^2)/h else center+m/sqrt(h)
 }

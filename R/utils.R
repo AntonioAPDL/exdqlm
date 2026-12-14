@@ -1590,6 +1590,7 @@ check_ts = function(dat){
   )
 
   t0 <- proc.time()[3]
+  repairs <- list()
   for (iter in seq_len(as.integer(max_iter))) {
     prev_m_beta <- m_beta
     prev_sigma <- if (a_q > 1) b_q / (a_q - 1) else b_q / a_q
@@ -1599,8 +1600,9 @@ check_ts = function(dat){
     Xw <- X * sqrt(W)
     prior_sys <- beta_prior_obj$beta_system_vb(beta_state)
     V_inv <- crossprod(Xw) + prior_sys$Prec
-    Uc <- tryCatch(chol(V_inv), error = function(e) NULL)
-    if (is.null(Uc)) Uc <- chol(V_inv + 1e-10 * diag(p))
+    fac <- .readout_chol(V_inv)
+    Uc <- fac$U
+    if (!is.null(fac$repair)) repairs[[as.character(iter)]] <- fac$repair
     V_beta <- chol2inv(Uc)
 
     rhs <- prior_sys$h + (kappa / B_tau) * (
@@ -1742,6 +1744,7 @@ check_ts = function(dat){
       elbo = elbo_trace
     ),
     diagnostics = list(
+      spd_repairs = repairs,
       elbo = elbo_trace,
       vb_trace = .exdqlm_make_vb_trace(
         iter = iter,
