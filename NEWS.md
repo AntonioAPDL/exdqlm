@@ -2,6 +2,10 @@
 
 ## Development preview
 
+- Pool issued response paths, calibrate by lead block and predictable regime,
+  and repeat these corrections within calendar block draws.
+- Record bounded static LDVB precision repairs and integrate large-order
+  structured GIG log moments on a centered scale.
 - Add opt-in relative scales for static and dynamic AL and exAL fits using
   R and C++ kernels and structured variational quadrature. Retain the three
   existing static coefficient priors.

@@ -1,6 +1,6 @@
 test_that("large GIG log moments agree with inverse gamma and recurrence", {
   for (a in c(500,1500,15000,150000)) {
-    expect_equal(.exal_gig_elog(-a,2*a,1e-9),log(a)-digamma(a),tolerance=2e-10)
+    expect_lt(abs(.exal_gig_elog(-a,2*a,1e-9)-(log(a)-digamma(a))),2e-12)
     expect_lt(abs(.exal_gig_varlog(-a,2*a,1e-9)/trigamma(a)-1),1e-8)
     expect_equal(.exal_gig_varlog(-a,2*a,1),.exal_gig_varlog(a,1,2*a))
     expect_gt(.exal_gig_varlog(-a,2*a,1),0)

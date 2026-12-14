@@ -11,7 +11,9 @@ exal_calibrate(
   X = NULL,
   scale_data = NULL,
   split = FALSE,
-  as_of = NULL
+  as_of = NULL,
+  lead_ends = NULL,
+  regime_mass = NULL
 )
 }
 \arguments{
@@ -28,6 +30,13 @@ designs. Supply both y and X for an independent calibration split.}
 \item{split}{Use independent weights for held-out calibration observations.}
 
 \item{as_of}{Last numeric calendar index available for calibration.}
+
+\item{lead_ends}{Optional strictly increasing integer upper endpoints of
+pooled forecast leads, e.g. c(1,7,30). Default fits separate leads.}
+
+\item{regime_mass}{Optional positive common-cell pseudo-count. Supply
+a regime column known at each origin. Unseen regimes use the common
+shift. Mixture weights precede any risk weighting. Only for forecasts.}
 }
 \value{
 A separate calibration object. Shifts are a constant and a

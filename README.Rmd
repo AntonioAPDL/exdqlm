@@ -448,3 +448,17 @@ MIT © The authors. See `LICENSE`.
 ## Getting help
 
 Open an issue: [https://github.com/AntonioAPDL/exdqlm/issues](https://github.com/AntonioAPDL/exdqlm/issues)
+
+### Issued quantiles for recursive simulations
+
+Use `exal_path_quantiles(paths, levels)` on equally weighted future response
+paths (rows) by lead (columns). Supply an issue-time regime, calendar and
+outcome columns. With a frozen chronological split, fit
+`exal_calibrate(train, "global", as_of = cutoff, lead_ends = c(1,7,30), regime_mass = 50)`.
+These optional settings pool leads 1, 2–7 and 8–30 and shrink each regime
+toward its cell's residual CDF. Unseen regimes use that common CDF.
+Estimate separate leads by omitting lead_ends. Omit regime_mass to
+ignore regimes. Use `exal_score(fit, test, as_of = end, monotone = TRUE)`
+for the final ordered outputs. Calendar bootstrap intervals condition on
+the supplied forecasts. Corrections here do not change simulated states.
+Check diagnostics including spd_repairs before retaining a readout.

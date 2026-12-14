@@ -176,15 +176,18 @@ exal_uncertainty <- function(object,B=399L,newdata=NULL,future_scale=NULL,
     .scale_count(block_length)
     if(!is.null(weights) || !is.null(refit)) stop("Calendar records require shared block draws")
     x <- object$records
-    shifter <- .scale_block_shifter(x,object$method)
+    cells <- .scale_cells(x,object$lead_ends)
+    shifter <- if(is.null(object$lead_ends) && is.null(object$regime_mass))
+      .scale_block_shifter(x,object$method) else
+      function(w) .scale_pooled(x,cells,object$method,object$regime_mass,w)
     block <- (x$origin-min(x$origin))%/%block_length
     j <- match(block,sort(unique(block)))
     if(length(unique(j))<2) stop("Need at least two nonempty blocks")
-    if(any(vapply(split(j,.scale_groups(x)),function(k) length(unique(k))<2,logical(1))))
+    if(any(vapply(split(j,cells),function(k) length(unique(k))<2,logical(1))))
       stop("Need at least two occupied blocks per cell")
     weights <- .scale_random_mass(B,max(j))[,j,drop=FALSE]
     weights <- nrow(x)*weights/rowSums(weights)
-    block_ess <- vapply(split(seq_len(nrow(x)),.scale_groups(x)),function(k) {
+    block_ess <- vapply(split(seq_len(nrow(x)),cells),function(k) {
       mass <- rowsum(t(weights[,k,drop=FALSE]),j[k])
       colSums(mass)^2/colSums(mass^2)
     },numeric(B))

@@ -74,7 +74,7 @@ exal_quantile <- function(fit,newdata=NULL,future_scale=NULL,
   required <- c("origin","horizon","target_time","available_time","training_end",
                 "level","raw_q","spread","y")
   if(!all(required%in%names(x)) || !nrow(x)) stop("Incomplete forecast record")
-  if(length(as_of)!=1 || is.na(as_of)) stop("Supply one as_of cutoff")
+  if(!is.numeric(as_of) || length(as_of)!=1 || !is.finite(as_of)) stop("Supply one as_of cutoff")
   if(!all(vapply(x[required],is.numeric,logical(1))) ||
      any(!is.finite(as.matrix(x[setdiff(required,"y")]))) ||
      any(x$training_end>x$origin | x$target_time<=x$origin |
@@ -114,17 +114,34 @@ exal_quantile <- function(fit,newdata=NULL,future_scale=NULL,
 #'   designs. Supply both y and X for an independent calibration split.
 #' @param split Use independent weights for held-out calibration observations.
 #' @param as_of Last numeric calendar index available for calibration.
+#' @param lead_ends Optional strictly increasing integer upper endpoints of
+#'   pooled forecast leads, e.g. c(1,7,30). Default fits separate leads.
+#' @param regime_mass Optional positive common-cell pseudo-count. Supply
+#'   a regime column known at each origin. Unseen regimes use the common
+#'   shift. Mixture weights precede any risk weighting. Only for forecasts.
 #' @return A separate calibration object. Shifts are a constant and a
 #'   scale multiplier. The original draws remain unchanged.
 #' @export
 exal_calibrate <- function(object,method=c("raw","global","standardized","risk","two_parameter"),
-                           y=NULL,X=NULL,scale_data=NULL,split=FALSE,as_of=NULL) {
+                           y=NULL,X=NULL,scale_data=NULL,split=FALSE,as_of=NULL,
+                           lead_ends=NULL,regime_mass=NULL) {
+  pooled <- !is.null(lead_ends) || !is.null(regime_mass)
+  if(pooled && !is.data.frame(object)) stop("Pooling requires forecast records")
+  if(!is.null(lead_ends) && (!is.numeric(lead_ends) || !length(lead_ends) ||
+     any(!is.finite(lead_ends)) || any(lead_ends<1 | lead_ends!=floor(lead_ends)) ||
+     is.unsorted(lead_ends,strictly=TRUE))) stop("Invalid lead endpoints")
+  if(!is.null(regime_mass) && (!is.numeric(regime_mass) || length(regime_mass)!=1 ||
+     !is.finite(regime_mass) || regime_mass<=0)) stop("Invalid regime mass")
   method <- match.arg(method)
   if(is.data.frame(object)) {
     x <- .scale_record(object,as_of)
-    shift <- .scale_shifts(x,rep(1,nrow(x)),method)
+    cells <- .scale_cells(x,lead_ends)
+    shift <- if(pooled) .scale_pooled(x,cells,method,regime_mass,rep(1,nrow(x))) else
+      .scale_shifts(x,rep(1,nrow(x)),method)
     out <- list(records=x,as_of=as_of,method=method,shift=shift,
-                count=table(.scale_groups(x)),target="forecast")
+                count=table(cells),target="forecast",
+                lead_ends=lead_ends,regime_mass=regime_mass,
+                tail_count=tapply(pmin(x$level,1-x$level),cells,sum))
   } else {
     if(split && (is.null(y) || is.null(X))) stop("Supply independent calibration y and X")
     if(is.null(y)) y <- object$y
@@ -167,7 +184,21 @@ predict.exalCalibration <- function(object,newdata=NULL,future_scale=NULL,monoto
     if(!"series"%in%names(x)) x$series <- "1"
     if(!"method_id"%in%names(x)) x$method_id <- "1"
     .scale_positive(x$spread)
-    j <- match(as.character(.scale_groups(x)),colnames(object$shift))
+    fields <- c("origin","horizon","level","raw_q","spread")
+    if(!nrow(x) || !all(vapply(x[fields],is.numeric,logical(1))) ||
+       any(!is.finite(as.matrix(x[fields]))) || any(x$level<=0 | x$level>=1 | x$horizon<=0) ||
+       anyNA(x[c("series","method_id")])) stop("Invalid issued forecast")
+    cell <- as.character(.scale_cells(x,object$lead_ends))
+    if(!is.null(object$lead_ends) || !is.null(object$regime_mass)) {
+      key <- paste0(nchar(cell),"#",cell)
+      cell <- paste0(key,"*")
+      if(!is.null(object$regime_mass)) {
+        local <- paste0(key,":",.scale_regime(x))
+        use <- local %in% colnames(object$shift)
+        cell[use] <- local[use]
+      }
+    }
+    j <- match(cell,colnames(object$shift))
     if(anyNA(j)) stop("Missing calibration group")
     raw <- x$raw_q
     shift <- object$shift[1,j]+x$spread*object$shift[2,j]
@@ -221,6 +252,8 @@ exal_rolling <- function(y,origins,horizons,issue,level,reporting_lag=0L) {
     if(!is.data.frame(z) || nrow(z)!=length(horizons) ||
        !is.numeric(z$raw_q) || any(!is.finite(z$raw_q)) || !is.numeric(z$spread))
       stop("Expected raw_q and spread for each horizon")
+    if("horizon" %in% names(z) && !isTRUE(all(z$horizon==horizons)))
+      stop("Returned horizons are out of order")
     .scale_positive(z$spread)
     t <- i+horizons
     data.frame(origin=i,training_end=end,horizon=horizons,target_time=t,
@@ -231,7 +264,7 @@ exal_rolling <- function(y,origins,horizons,issue,level,reporting_lag=0L) {
 
 #' @export
 summary.exalCalibration <- function(object,...) {
-  object[intersect(c("target","method","shift","count","tail_ess","as_of","split"), names(object))]
+  object[intersect(c("target","method","shift","count","tail_ess","tail_count","lead_ends","regime_mass","as_of","split"), names(object))]
 }
 
 #' Evaluate issued forecasts after a frozen calibration
@@ -257,4 +290,79 @@ exal_score <- function(object,records,as_of,monotone=FALSE) {
   x$raw_hit <- e<=0
   x$corrected_hit <- d<=0
   x
+}
+
+# Use a temporary copy for pooling. Original horizons remain available for
+# scoring, ordering, release checks and calendar blocks.
+.scale_cells <- function(x, ends=NULL) {
+  if (!is.null(ends)) {
+    h <- x$horizon
+    if (any(h != floor(h) | h < 1 | h > max(ends)))
+      stop("Horizon outside declared lead blocks")
+    x$horizon <- findInterval(h, ends, left.open=TRUE)+1L
+  }
+  .scale_groups(x)
+}
+
+.scale_regime <- function(x) {
+  g <- x[["regime"]]
+  if (is.null(g) || !is.atomic(g) || !is.null(dim(g)) || anyNA(g) ||
+      any(!nzchar(as.character(g)))) stop("Supply a known regime at issue time")
+  as.character(g)
+}
+
+.scale_pooled <- function(x, cells, method, strength, w) {
+  groups <- split(seq_len(nrow(x)),cells)
+  g <- if (!is.null(strength)) .scale_regime(x)
+  values <- lapply(groups,function(j) {
+    eval_shift <- function(mass)
+      .scale_correction(x$y[j]-x$raw_q[j],x$spread[j],mass,x$level[j[1]],method)
+    result <- matrix(eval_shift(w[j]),2L,dimnames=list(NULL,"*"))
+    if (is.null(strength)) return(result)
+    labels <- sort(unique(g[j]),method="radix")
+    part <- vapply(labels,function(label) {
+      # Normalize to cell size so a common rescaling of masses cancels.
+      eval_shift(w[j]*(length(j)*(g[j]==label)+strength))
+    },numeric(2))
+    colnames(part) <- paste0(":",labels)
+    cbind(result,part)
+  })
+  key <- unlist(Map(function(id,m) paste0(nchar(id),"#",id,colnames(m)),
+                    names(values),values),use.names=FALSE)
+  result <- do.call(cbind,unname(values))
+  colnames(result) <- key
+  result
+}
+
+#' Extract issued quantiles from equally weighted predictive paths
+#'
+#' @param paths Finite numeric matrix. Rows index complete simulated paths,
+#'   columns index leads. Supply response draws, not conditional quantiles.
+#' @param levels Distinct probabilities strictly between zero and one.
+#' @param horizons Positive integer lead labels in column order.
+#' @param floor_spread Positive lower bound for the predictive IQR.
+#' @return A data frame in level-major order with lower empirical quantiles
+#'   and a floored predictive interquartile range. Add calendar fields before
+#'   calibration. Pool paths only when equal weighting is appropriate.
+#' @examples
+#' exal_path_quantiles(matrix(1:12,6,2),c(.25,.75))
+#' @export
+exal_path_quantiles <- function(paths,levels,horizons=seq_len(ncol(paths)),
+                                floor_spread=1e-8) {
+  if (!is.matrix(paths) || !is.numeric(paths) || nrow(paths)<2 || !ncol(paths) ||
+      any(!is.finite(paths))) stop("Need finite predictive paths by lead")
+  if (!is.numeric(levels) || !length(levels) || any(!is.finite(levels)) ||
+      any(levels<=0 | levels>=1) || anyDuplicated(levels)) stop("Invalid levels")
+  if (!is.numeric(horizons) || length(horizons)!=ncol(paths) ||
+      any(!is.finite(horizons)) || any(horizons<1 | horizons!=floor(horizons)) ||
+      anyDuplicated(horizons)) stop("Invalid horizons")
+  if (!is.numeric(floor_spread) || length(floor_spread)!=1 ||
+      !is.finite(floor_spread) || floor_spread<=0) stop("Invalid spread floor")
+  n <- length(levels)
+  q <- vapply(seq_len(ncol(paths)),function(j)
+    stats::quantile(paths[,j],c(levels,.25,.75),type=1,names=FALSE),numeric(n+2))
+  spread <- pmax(floor_spread,q[n+2,]-q[n+1,])
+  .scale_positive(spread)
+  data.frame(horizon=rep(horizons,n),level=rep(levels,each=ncol(paths)),
+             raw_q=as.vector(t(q[seq_len(n),,drop=FALSE])),spread=rep(spread,n))
 }
