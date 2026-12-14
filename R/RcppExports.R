@@ -109,3 +109,39 @@ DISC_generate_synth_samples_retro_part <- function(n_samp, TT, n, sC, sm) {
     .Call(`_exdqlm_DISC_generate_synth_samples_retro_part`, n_samp, TT, n, sC, sm)
 }
 
+cpp_scale_logI <- function(k, chi, psi) {
+    .Call(`_exdqlm_cpp_scale_logI`, k, chi, psi)
+}
+
+cpp_scale_six <- function(e, e2, u, v, h, h2, rm, rp, W) {
+    .Call(`_exdqlm_cpp_scale_six`, e, e2, u, v, h, h2, rm, rp, W)
+}
+
+cpp_scale_logf <- function(e, scale, g, tau) {
+    .Call(`_exdqlm_cpp_scale_logf`, e, scale, g, tau)
+}
+
+cpp_scale_vdraw <- function(x, y, normal, uniform) {
+    .Call(`_exdqlm_cpp_scale_vdraw`, x, y, normal, uniform)
+}
+
+cpp_scale_sites <- function(e, ee, h0, h20, rm, rp, moments) {
+    .Call(`_exdqlm_cpp_scale_sites`, e, ee, h0, h20, rm, rp, moments)
+}
+
+cpp_scale_logblock <- function(m, C, Z, d, f, W, prior_mean, P) {
+    .Call(`_exdqlm_cpp_scale_logblock`, m, C, Z, d, f, W, prior_mean, P)
+}
+
+cpp_scale_affine <- function(z, D, f, W, node, width) {
+    .Call(`_exdqlm_cpp_scale_affine`, z, D, f, W, node, width)
+}
+
+cpp_scale_state <- function(dyn, z, noise) {
+    .Call(`_exdqlm_cpp_scale_state`, dyn, z, noise)
+}
+
+cpp_scale_path <- function(sm, J, root, normals) {
+    .Call(`_exdqlm_cpp_scale_path`, sm, J, root, normals)
+}
+

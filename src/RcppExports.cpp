@@ -461,6 +461,137 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// cpp_scale_logI
+NumericVector cpp_scale_logI(double k, NumericVector chi, NumericVector psi);
+RcppExport SEXP _exdqlm_cpp_scale_logI(SEXP kSEXP, SEXP chiSEXP, SEXP psiSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< double >::type k(kSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type chi(chiSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type psi(psiSEXP);
+    rcpp_result_gen = Rcpp::wrap(cpp_scale_logI(k, chi, psi));
+    return rcpp_result_gen;
+END_RCPP
+}
+// cpp_scale_six
+NumericVector cpp_scale_six(NumericVector e, NumericVector e2, NumericVector u, NumericVector v, NumericVector h, NumericVector h2, NumericVector rm, NumericVector rp, NumericVector W);
+RcppExport SEXP _exdqlm_cpp_scale_six(SEXP eSEXP, SEXP e2SEXP, SEXP uSEXP, SEXP vSEXP, SEXP hSEXP, SEXP h2SEXP, SEXP rmSEXP, SEXP rpSEXP, SEXP WSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< NumericVector >::type e(eSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type e2(e2SEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type u(uSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type v(vSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type h(hSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type h2(h2SEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type rm(rmSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type rp(rpSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type W(WSEXP);
+    rcpp_result_gen = Rcpp::wrap(cpp_scale_six(e, e2, u, v, h, h2, rm, rp, W));
+    return rcpp_result_gen;
+END_RCPP
+}
+// cpp_scale_logf
+NumericVector cpp_scale_logf(NumericVector e, NumericVector scale, double g, double tau);
+RcppExport SEXP _exdqlm_cpp_scale_logf(SEXP eSEXP, SEXP scaleSEXP, SEXP gSEXP, SEXP tauSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< NumericVector >::type e(eSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type scale(scaleSEXP);
+    Rcpp::traits::input_parameter< double >::type g(gSEXP);
+    Rcpp::traits::input_parameter< double >::type tau(tauSEXP);
+    rcpp_result_gen = Rcpp::wrap(cpp_scale_logf(e, scale, g, tau));
+    return rcpp_result_gen;
+END_RCPP
+}
+// cpp_scale_vdraw
+NumericVector cpp_scale_vdraw(NumericVector x, NumericVector y, NumericVector normal, NumericVector uniform);
+RcppExport SEXP _exdqlm_cpp_scale_vdraw(SEXP xSEXP, SEXP ySEXP, SEXP normalSEXP, SEXP uniformSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< NumericVector >::type x(xSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type y(ySEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type normal(normalSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type uniform(uniformSEXP);
+    rcpp_result_gen = Rcpp::wrap(cpp_scale_vdraw(x, y, normal, uniform));
+    return rcpp_result_gen;
+END_RCPP
+}
+// cpp_scale_sites
+List cpp_scale_sites(NumericVector e, NumericVector ee, NumericVector h0, NumericVector h20, NumericVector rm, NumericVector rp, NumericVector moments);
+RcppExport SEXP _exdqlm_cpp_scale_sites(SEXP eSEXP, SEXP eeSEXP, SEXP h0SEXP, SEXP h20SEXP, SEXP rmSEXP, SEXP rpSEXP, SEXP momentsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< NumericVector >::type e(eSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type ee(eeSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type h0(h0SEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type h20(h20SEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type rm(rmSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type rp(rpSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type moments(momentsSEXP);
+    rcpp_result_gen = Rcpp::wrap(cpp_scale_sites(e, ee, h0, h20, rm, rp, moments));
+    return rcpp_result_gen;
+END_RCPP
+}
+// cpp_scale_logblock
+List cpp_scale_logblock(arma::vec m, arma::mat C, const arma::mat& Z, const arma::vec& d, const arma::vec& f, const arma::vec& W, const arma::vec& prior_mean, const arma::mat& P);
+RcppExport SEXP _exdqlm_cpp_scale_logblock(SEXP mSEXP, SEXP CSEXP, SEXP ZSEXP, SEXP dSEXP, SEXP fSEXP, SEXP WSEXP, SEXP prior_meanSEXP, SEXP PSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< arma::vec >::type m(mSEXP);
+    Rcpp::traits::input_parameter< arma::mat >::type C(CSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type Z(ZSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type d(dSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type f(fSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type W(WSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type prior_mean(prior_meanSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type P(PSEXP);
+    rcpp_result_gen = Rcpp::wrap(cpp_scale_logblock(m, C, Z, d, f, W, prior_mean, P));
+    return rcpp_result_gen;
+END_RCPP
+}
+// cpp_scale_affine
+List cpp_scale_affine(NumericVector z, NumericVector D, NumericVector f, NumericVector W, NumericVector node, NumericVector width);
+RcppExport SEXP _exdqlm_cpp_scale_affine(SEXP zSEXP, SEXP DSEXP, SEXP fSEXP, SEXP WSEXP, SEXP nodeSEXP, SEXP widthSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< NumericVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type D(DSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type f(fSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type W(WSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type node(nodeSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type width(widthSEXP);
+    rcpp_result_gen = Rcpp::wrap(cpp_scale_affine(z, D, f, W, node, width));
+    return rcpp_result_gen;
+END_RCPP
+}
+// cpp_scale_state
+Rcpp::List cpp_scale_state(Rcpp::List dyn, Rcpp::NumericVector z, Rcpp::NumericVector noise);
+RcppExport SEXP _exdqlm_cpp_scale_state(SEXP dynSEXP, SEXP zSEXP, SEXP noiseSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type dyn(dynSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type noise(noiseSEXP);
+    rcpp_result_gen = Rcpp::wrap(cpp_scale_state(dyn, z, noise));
+    return rcpp_result_gen;
+END_RCPP
+}
+// cpp_scale_path
+arma::mat cpp_scale_path(const arma::mat& sm, const arma::cube& J, const arma::cube& root, const arma::mat& normals);
+RcppExport SEXP _exdqlm_cpp_scale_path(SEXP smSEXP, SEXP JSEXP, SEXP rootSEXP, SEXP normalsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type sm(smSEXP);
+    Rcpp::traits::input_parameter< const arma::cube& >::type J(JSEXP);
+    Rcpp::traits::input_parameter< const arma::cube& >::type root(rootSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type normals(normalsSEXP);
+    rcpp_result_gen = Rcpp::wrap(cpp_scale_path(sm, J, root, normals));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_exdqlm_cpp_build_polytrend_FF_GG", (DL_FUNC) &_exdqlm_cpp_build_polytrend_FF_GG, 1},
@@ -490,6 +621,15 @@ static const R_CallMethodDef CallEntries[] = {
     {"_exdqlm_generate_samples_ext", (DL_FUNC) &_exdqlm_generate_samples_ext, 12},
     {"_exdqlm_DISC_sample_multivariate_normal", (DL_FUNC) &_exdqlm_DISC_sample_multivariate_normal, 5},
     {"_exdqlm_DISC_generate_synth_samples_retro_part", (DL_FUNC) &_exdqlm_DISC_generate_synth_samples_retro_part, 5},
+    {"_exdqlm_cpp_scale_logI", (DL_FUNC) &_exdqlm_cpp_scale_logI, 3},
+    {"_exdqlm_cpp_scale_six", (DL_FUNC) &_exdqlm_cpp_scale_six, 9},
+    {"_exdqlm_cpp_scale_logf", (DL_FUNC) &_exdqlm_cpp_scale_logf, 4},
+    {"_exdqlm_cpp_scale_vdraw", (DL_FUNC) &_exdqlm_cpp_scale_vdraw, 4},
+    {"_exdqlm_cpp_scale_sites", (DL_FUNC) &_exdqlm_cpp_scale_sites, 7},
+    {"_exdqlm_cpp_scale_logblock", (DL_FUNC) &_exdqlm_cpp_scale_logblock, 8},
+    {"_exdqlm_cpp_scale_affine", (DL_FUNC) &_exdqlm_cpp_scale_affine, 6},
+    {"_exdqlm_cpp_scale_state", (DL_FUNC) &_exdqlm_cpp_scale_state, 3},
+    {"_exdqlm_cpp_scale_path", (DL_FUNC) &_exdqlm_cpp_scale_path, 4},
     {NULL, NULL, 0}
 };
 

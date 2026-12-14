@@ -1,6 +1,13 @@
 # Augmented Gibbs for unit mass, marginal posterior slices for weighted data.
 .scale_mc <- function(y,X,tau,pr,Z,link,offset,W,ig,gfix,sfix,n,burn,thin,bd,lp,sm,
-               dyn=NULL,init=NULL,callback=NULL,collapse=TRUE) {
+               dyn=NULL,init=NULL,callback=NULL,collapse=TRUE,slice_width=.4) {
+  if(!is.null(dyn$slice_width)) slice_width <- dyn$slice_width
+  if(length(slice_width)!=1L || !is.finite(slice_width) || slice_width<=0) stop("Invalid slice width")
+  cpp <- .scale_backend()=="cpp"
+  logf <- if(cpp) cpp_scale_logf else .scale_logf
+  six <- if(cpp) cpp_scale_six else .scale_six
+  logI <- if(cpp) .scale_logI_cpp else .scale_logI
+  drawV <- if(cpp) .scale_drawV_cpp else .scale_drawV
   marginal <- any(W!=1)
   if(marginal && !is.null(dyn)) stop("Use forecast calibration for dynamic data")
   N <- length(y); p <- ncol(X); b <- numeric(p); d <- numeric(if(link=="fixed")0 else ncol(Z))
@@ -22,11 +29,15 @@
   for(i in seq_len(n*thin+burn)) {
     sys <- pr$beta_system_mcmc(state); P <- sys$Prec
     r <- .scale_ratio(d,Z,link,offset); t <- s*r
-    ll <- function(B=b,D=d,G=g,S=s) sum(W*.scale_logf(y-drop(X%*%B),S*.scale_ratio(D,Z,link,offset),G,tau))
+    ll <- function(B=b,D=d,G=g,S=s) {
+      scale <- S*.scale_ratio(D,Z,link,offset)
+      if(any(!is.finite(scale) | scale<=0)) return(-Inf)
+      sum(W*logf(y-drop(X%*%B),scale,G,tau))
+    }
     if(marginal) {
       for(j in seq_along(b)) b[j] <- .scale_sl(b[j],function(a){
         B <- replace(b,j,a); ll(B)+sum(B*sys$h)-sum(B*(P%*%B))/2},w=.3)
-      if(is.null(gfix)) g <- .scale_sl(g,function(a) ll(G=a)+lp(a),.4,lower=bd[1],upper=bd[2])
+      if(is.null(gfix)) g <- .scale_sl(g,function(a) ll(G=a)+lp(a),slice_width,lower=bd[1],upper=bd[2])
       if(is.null(sfix)) s <- exp(.scale_sl(log(s),function(a) ll(S=exp(a))-ig[1]*a-ig[2]*exp(-a),.25))
       fd <- function(D) ll(D=D)
     } else {
@@ -40,18 +51,22 @@
         theta <- .scale_state(dyn,y-A*v-t*H*h,1/w,TRUE)
         e <- y-theta$signal
       }
-      v <- .scale_drawV((e-t*H*h)^2/(B*t),(2+A*A/B)/t)
+      v <- drawV((e-t*H*h)^2/(B*t),(2+A*A/B)/t)
       sd <- 1/sqrt(1+t*H^2/(B*v)); m <- sd^2*H*(e-A*v)/(B*v)
-      if(!identical(gfix,0)) h <- m+sd*stats::qnorm(log(stats::runif(N))+stats::pnorm(m/sd,log.p=TRUE),lower.tail=FALSE,log.p=TRUE)
-      S <- .scale_six(e,e^2,1/v,v,h,h*h,1/r,r,rep(1,N))
+      if(!isTRUE(gfix==0)) h <- .scale_drawH(m,sd)
+      S <- six(e,e^2,1/v,v,h,h*h,1/r,r,rep(1,N))
       tg <- function(a) .scale_terms(a,tau,S,N,ig,if(is.null(gfix)) lp(a) else 0)
       if(is.null(gfix)) g <- .scale_sl(g,function(a) {
-        q <- tg(a); q$l+if(is.null(sfix) && collapse) .scale_logI(q$k,q$x,q$y) else -q$x/(2*s)-q$y*s/2
-      },.4,lower=bd[1],upper=bd[2])
+        q <- tg(a); q$l+if(is.null(sfix) && collapse) logI(q$k,q$x,q$y) else -q$x/(2*s)-q$y*s/2
+      },slice_width,lower=bd[1],upper=bd[2])
       q <- tg(g)
       if(is.null(sfix)) s <- .scale_drawS(q$k,q$x,q$y)
       a <- .scale_abc(g,tau); D0 <- (v+(e-a$A*v)^2/(2*a$B*v))/s; E <- s*a$H^2*h^2/(2*a$B*v)
-      fd <- function(D) { rr <- .scale_ratio(D,Z,link,offset); -sum(1.5*log(rr)+D0/rr+rr*E) }
+      fd <- function(D) {
+        rr <- .scale_ratio(D,Z,link,offset)
+        if(any(!is.finite(rr) | rr<=0)) return(-Inf)
+        -sum(1.5*log(rr)+D0/rr+rr*E)
+      }
     }
     for(j in seq_along(d)) d[j] <- .scale_sl(d[j],function(a) {
       D <- replace(d,j,a)
