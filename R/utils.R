@@ -49,17 +49,11 @@ C.fn<-function(p0,gam){ temp.p = p.fn(p0,gam); return((as.numeric(gam>0)-temp.p)
   stop("Unable to compute valid gamma bounds for p0 = ", p0)
 }
 
-.gig_b_floor <- function() {
-  1e-10
-}
-
 .sample_gig_devroye_required <- function(n_samples, p, a, b_vec, context = "gig") {
   if (!exists("sample_gig_devroye_vector", mode = "function")) {
     stop(sprintf("%s requires sample_gig_devroye_vector(), but it is not available", context))
   }
 
-  eps_gig <- sqrt(.Machine$double.eps)
-  b_floor <- .gig_b_floor()
   p <- as.numeric(p)[1]
   a <- as.numeric(a)[1]
   b_vec <- as.numeric(b_vec)
@@ -67,10 +61,6 @@ C.fn<-function(p0,gam){ temp.p = p.fn(p0,gam); return((as.numeric(gam>0)-temp.p)
   if (!is.finite(p)) {
     stop(sprintf("%s requires a finite lambda; got %.6g", context, p))
   }
-
-  if (!is.finite(a) || a <= 0) a <- eps_gig
-  b_vec[!is.finite(b_vec)] <- b_floor
-  b_vec <- pmax(b_vec, b_floor)
 
   draws <- sample_gig_devroye_vector(
     as.integer(n_samples)[1],
@@ -86,7 +76,7 @@ C.fn<-function(p0,gam){ temp.p = p.fn(p0,gam); return((as.numeric(gam>0)-temp.p)
                  context, length(bad), first, draws[first]))
   }
 
-  pmax(draws, eps_gig)
+  draws
 }
 
 .sample_gig_devroye_pairs_required <- function(n_samples, p, a_vec, b_vec, context = "gig") {
@@ -94,8 +84,6 @@ C.fn<-function(p0,gam){ temp.p = p.fn(p0,gam); return((as.numeric(gam>0)-temp.p)
     stop(sprintf("%s requires sample_gig_devroye_pairs(), but it is not available", context))
   }
 
-  eps_gig <- sqrt(.Machine$double.eps)
-  b_floor <- .gig_b_floor()
   p <- as.numeric(p)[1]
   a_vec <- as.numeric(a_vec)
   b_vec <- as.numeric(b_vec)
@@ -106,10 +94,6 @@ C.fn<-function(p0,gam){ temp.p = p.fn(p0,gam); return((as.numeric(gam>0)-temp.p)
   if (length(a_vec) != length(b_vec)) {
     stop(sprintf("%s requires a_vec and b_vec to have the same length", context))
   }
-
-  a_vec[!is.finite(a_vec) | a_vec <= 0] <- eps_gig
-  b_vec[!is.finite(b_vec)] <- b_floor
-  b_vec <- pmax(b_vec, b_floor)
 
   draws <- sample_gig_devroye_pairs(
     as.integer(n_samples)[1],
@@ -125,7 +109,7 @@ C.fn<-function(p0,gam){ temp.p = p.fn(p0,gam); return((as.numeric(gam>0)-temp.p)
                  context, length(bad), first, draws[first]))
   }
 
-  pmax(draws, eps_gig)
+  draws
 }
 
 .exdqlm_format_progress_value <- function(x) {
@@ -256,11 +240,11 @@ C.fn<-function(p0,gam){ temp.p = p.fn(p0,gam); return((as.numeric(gam>0)-temp.p)
       (!is.infinite(m) && (!is.finite(m) || m <= 0 || floor(m) != m))) {
     stop("m must be Inf or a single positive integer.")
   }
-  if (!is.numeric(lower) || length(lower) != 1L || !is.finite(lower)) {
-    stop("lower must be a single finite numeric value.")
+  if (!is.numeric(lower) || length(lower) != 1L || is.na(lower)) {
+    stop("lower must be a single numeric value.")
   }
-  if (!is.numeric(upper) || length(upper) != 1L || !is.finite(upper)) {
-    stop("upper must be a single finite numeric value.")
+  if (!is.numeric(upper) || length(upper) != 1L || is.na(upper)) {
+    stop("upper must be a single numeric value.")
   }
   if (lower >= upper) stop("lower must be strictly less than upper.")
   if (x0 < lower || x0 > upper) stop("x0 must lie within [lower, upper].")

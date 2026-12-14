@@ -474,7 +474,7 @@ test_that("dynamic MCMC can disable per-iteration diagnostics trace", {
   expect_true(is.na(fit$mh.diagnostics$trace_every))
 })
 
-test_that("GIG wrappers floor near-zero b_vec inputs at 1e-10", {
+test_that("GIG wrappers preserve the gamma limit and small positive b_vec inputs", {
   seen_vec <- NULL
   seen_pairs <- NULL
 
@@ -505,8 +505,8 @@ test_that("GIG wrappers floor near-zero b_vec inputs at 1e-10", {
     context = "test_pairs"
   )
 
-  expect_equal(seen_vec, c(1e-10, 1e-10, 1e-10, 1e-8))
-  expect_equal(seen_pairs, c(1e-10, 1e-10, 1e-10, 1e-8))
+  expect_equal(seen_vec, c(0, 1e-14, 1e-10, 1e-8))
+  expect_equal(seen_pairs, c(0, 1e-14, 1e-10, 1e-8))
   expect_true(all(vec_draws > 0))
   expect_true(all(pair_draws > 0))
 })

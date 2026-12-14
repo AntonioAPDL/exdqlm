@@ -12,11 +12,11 @@ using namespace Rcpp;
 using namespace arma;
 
 double psi(double x, double alpha, double lambda) {
-    return -alpha * (cosh(x) - 1) - lambda * (exp(x) - x - 1);
+    return -2.0 * alpha * std::pow(sinh(x / 2.0), 2) - lambda * (std::expm1(x) - x);
 }
 
 double dpsi(double x, double alpha, double lambda) {
-    return -alpha * sinh(x) - lambda * (exp(x) - 1);
+    return -alpha * sinh(x) - lambda * std::expm1(x);
 }
 
 double g(double x, double sd, double td, double f1, double f2) {
@@ -31,15 +31,21 @@ double g(double x, double sd, double td, double f1, double f2) {
 }
 
 double sample_gig_devroye(double p, double a, double b) {
+    // Exact one-sided limit. Never replace a valid small parameter by a floor.
+    if (b == 0.0 && p > 0.0 && std::isfinite(p) && a > 0.0 && std::isfinite(a))
+        return R::rgamma(p, 2.0 / a);
     if (!std::isfinite(p) || !std::isfinite(a) || !std::isfinite(b) || a <= 0.0 || b <= 0.0) {
         return NA_REAL;
     }
-    double lambda = p;
-    double omega = sqrt(a * b);
+    // Devroye's envelope uses nonnegative order. For negative order
+    // draw the reciprocal with exchanged scale parameters.
+    const double lambda = std::abs(p);
+    const double omega = sqrt(a) * sqrt(b);
     if (!std::isfinite(omega) || omega <= 0.0) {
         return NA_REAL;
     }
-    double alpha = sqrt(omega * omega + lambda * lambda) - lambda;
+    const double radius = std::hypot(omega, lambda);
+    const double alpha = omega * (omega / (radius + lambda));
     if (!std::isfinite(alpha) || alpha <= 0.0) {
         return NA_REAL;
     }
@@ -62,7 +68,7 @@ double sample_gig_devroye(double p, double a, double b) {
     } else if (x > 2.0) {
         s = sqrt(4.0 / (alpha * cosh(1.0) + lambda));
     } else {
-        s = std::min(1.0 / lambda, log(1.0 + 1.0 / alpha + sqrt(1.0 / (alpha * alpha) + 2.0 / alpha)));
+        s = std::min(1.0 / lambda, std::acosh(1.0 + 1.0 / alpha));
     }
 
     double eta = -psi(t, alpha, lambda);
@@ -91,21 +97,18 @@ double sample_gig_devroye(double p, double a, double b) {
             X = -sd + p_const * log(V);
         }
 
-        double f1 = exp(-eta - zeta * (X - t));
-        double f2 = exp(-theta + xi * (X + s));
-        double rhs = exp(psi(X, alpha, lambda));
-        if (!std::isfinite(f1) || !std::isfinite(f2) || !std::isfinite(rhs)) {
-            return NA_REAL;
-        }
-        if ((W * g(X, sd, td, f1, f2)) <= rhs) {
-            done = true;
-        }
+        const double top = X > td ? -eta - zeta * (X - t) :
+                           X < -sd ? -theta + xi * (X + s) : 0.0;
+        const double target = psi(X, alpha, lambda);
+        if (!std::isfinite(top) || std::isnan(target)) return NA_REAL;
+        done = log(W) + top <= target;
         if (++guard > 10000000) {
             return NA_REAL;
         }
     }
 
-    double out = exp(X) * (lambda / omega + sqrt(1.0 + (lambda / omega) * (lambda / omega))) / sqrt(a / b);
+    const double out = p < 0 ? exp(-X) * (b / (lambda + radius))
+                             : exp(X) * ((lambda + radius) / a);
     if (!std::isfinite(out) || out <= 0.0) {
         return NA_REAL;
     }
@@ -124,14 +127,14 @@ Rcpp::NumericMatrix sample_gig_devroye_vector(int n_samples, double p, double a,
     int bad_idx = -1;
     double bad_val = NA_REAL;
     for (int t = 0; t < TT; ++t) {
-        if (!std::isfinite(b_vec[t]) || b_vec[t] <= 0.0) {
+        if (!std::isfinite(b_vec[t]) || b_vec[t] < 0.0 || (b_vec[t] == 0.0 && p <= 0.0)) {
             bad_idx = t;
             bad_val = b_vec[t];
             break;
         }
     }
     if (bad_idx >= 0) {
-        Rcpp::stop("sample_gig_devroye_vector: b_vec must be finite and > 0 (first bad index=%d, value=%g)", bad_idx + 1, bad_val);
+        Rcpp::stop("sample_gig_devroye_vector: b_vec must be finite, nonnegative and positive for nonpositive order (first bad index=%d, value=%g)", bad_idx + 1, bad_val);
     }
 
     for (int t = 0; t < TT; ++t) {
@@ -173,14 +176,14 @@ Rcpp::NumericMatrix sample_gig_devroye_pairs(int n_samples, double p,
     int bad_b_idx = -1;
     double bad_b_val = NA_REAL;
     for (int t = 0; t < TT; ++t) {
-        if (!std::isfinite(b_vec[t]) || b_vec[t] <= 0.0) {
+        if (!std::isfinite(b_vec[t]) || b_vec[t] < 0.0 || (b_vec[t] == 0.0 && p <= 0.0)) {
             bad_b_idx = t;
             bad_b_val = b_vec[t];
             break;
         }
     }
     if (bad_b_idx >= 0) {
-        Rcpp::stop("sample_gig_devroye_pairs: b_vec must be finite and > 0 (first bad index=%d, value=%g)", bad_b_idx + 1, bad_b_val);
+        Rcpp::stop("sample_gig_devroye_pairs: b_vec must be finite, nonnegative and positive for nonpositive order (first bad index=%d, value=%g)", bad_b_idx + 1, bad_b_val);
     }
 
     for (int t = 0; t < TT; ++t) {

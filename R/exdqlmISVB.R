@@ -729,16 +729,10 @@ exdqlmISVB <- function(y, p0, model, df, dim.df,
   }
 
   # ---- u_t (GIG with lambda = 1/2) -----------------------------------------
-  # coerce to length TT and clamp NA/nonpositive to a tiny epsilon
+  # Preserve the exact gamma limit at zero chi.
   psi_vec <- rep_len(as.numeric(new.uts.out$uts.psi), TT)
   chi_vec <- rep_len(as.numeric(new.uts.out$uts.chi), TT)
   lam_gig <- as.numeric(new.uts.out$uts.lambda)
-  eps_gig <- sqrt(.Machine$double.eps)
-
-  fix_pos <- function(x) { x[!is.finite(x) | x <= 0] <- eps_gig; x }
-  psi_vec <- fix_pos(psi_vec)
-  chi_vec <- fix_pos(chi_vec)
-
   # GIG sampling always uses the package C++ Devroye backend.
   samp.uts <- t(.sample_gig_devroye_pairs_required(
     ns, p = lam_gig, a_vec = psi_vec, b_vec = chi_vec, context = "exdqlmISVB u_t sampling"

@@ -633,8 +633,6 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
   save.post.pred <- matrix(NA,TT,n.mcmc)
   vb.out <- NULL
   gig_backend <- "cpp_devroye_required"
-  gig_eps <- 1e-12
-  gig_b_floor <- .gig_b_floor()
   current_iter <- NA_integer_
 
   sample_gig_cpp_required <- function(chi, psi, lambda = 0.5, context = "gig") {
@@ -662,18 +660,19 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
       stop(sprintf("%s%s lambda must be finite; got %.6g", context, iter_suffix, lambda))
     }
 
-    chi <- pmax(chi, gig_b_floor)
-    psi <- max(psi, gig_eps)
-
-    draws <- as.numeric(sample_gig_devroye_vector(
-      1L, p = lambda, a = psi, b_vec = chi
-    )[1, ])
+    if (psi == 0 && lambda < 0 && all(chi > 0)) {
+      draws <- 1 / stats::rgamma(length(chi), -lambda, rate = chi / 2)
+    } else {
+      draws <- as.numeric(sample_gig_devroye_vector(
+        1L, p = lambda, a = psi, b_vec = chi
+      )[1, ])
+    }
     bad_draws <- which(!is.finite(draws) | draws <= 0)
     if (length(bad_draws)) {
       stop(sprintf("%s%s sample_gig_devroye_vector returned %d invalid draws (first index=%d, value=%.6g)",
                    context, iter_suffix, length(bad_draws), bad_draws[1], draws[bad_draws[1]]))
     }
-    pmax(draws, gig_eps)
+    draws
   }
 
   run_vb_init <- function() {
@@ -742,7 +741,7 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
 
     ### Define logit and inverse logit functions
     logit = function(x){log((x-L)/(U-x))}
-    inv.logit = function(x){(U*exp(x)+L)/(exp(x)+1)}
+    inv.logit = function(x) .exal_gamma_from_eta(x, L, U, eps = 0)
     log_prior_gamma <- function(gamma) {
       .gamma_log_prior_trunc_t(gamma, bounds = c(L, U), PriorGamma = PriorGamma)
     }
@@ -933,7 +932,7 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
     # exdqlm function sample sts
     ex_samp_sts<-function(reg1,gamma,sigma,uts,a_tau,b_tau,c_tau){
       s.sig2<-1/(1+c_tau^2*abs(gamma)^2*sigma/(b_tau*uts))
-      s.sig2<-pmax(s.sig2, 1e-12)
+      if (any(!is.finite(s.sig2) | s.sig2 <= 0)) stop("Invalid truncated normal variance")
       s.mu<-s.sig2*c_tau*abs(gamma)*(y-(reg1+a_tau*uts))/(b_tau*uts)
       truncnorm::rtruncnorm(TT,rep(0,TT),rep(Inf,TT),s.mu,sqrt(s.sig2))
     }
@@ -946,11 +945,11 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
       b = (2)/(temp.p*(1-temp.p))
       c = (as.numeric(gamma>0)-temp.p)^(-1)
       logJ<-logit.gamma-2*log(1+exp(logit.gamma))+log.sigma
-      PriorGamma<- PriorGammaDens(gamma)
-      PriorSigma<- PriorSigmaDens(sigma)
+      if (!is.finite(sigma) || sigma <= 0) return(-Inf)
+      lp <- log_prior_gamma(gamma) - (PriorSigma$a_sig + 1)*log.sigma - PriorSigma$b_sig/sigma
       sum(stats::dnorm(y,reg1+sigma*c*abs(gamma)*sts+a*uts,sqrt(sigma*b*uts),log = TRUE)) +
         sum(stats::dexp(uts,rate = 1/sigma,log=TRUE)) +
-        log(PriorSigma) + log(PriorGamma) + logJ
+        lp + logJ
     }
     make_logpost_gamma <- function(reg1, sigma, sts, uts) {
       sigma <- as.numeric(sigma)[1]
@@ -1006,7 +1005,7 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
         lambda = k_sigma,
         context = "exdqlm_mcmc_sigma"
       )[1]
-      if (is.finite(sigma_new) && sigma_new > 0) sigma_new else sigma
+      sigma_new
     }
     samp_collapsed_siggam <- function(reg1, sigma, gamma, sts, uts) {
       stats <- .exal_sigmagam_stats_from_vectors(
@@ -1019,27 +1018,19 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
         b_sigma = PriorSigma$b_sig
       )
       eta0 <- logit(gamma)
-      eta_lo <- logit(L + 1e-10)
-      eta_hi <- logit(U - 1e-10)
+      eta_lo <- -Inf
+      eta_hi <- Inf
       log_eta <- function(eta) {
         .exal_sigmagam_collapsed_log_eta(
           eta = eta,
           stats = stats,
           p0 = p0,
           bounds = c(L, U),
-          log_prior_gamma = log_prior_gamma
+          log_prior_gamma = log_prior_gamma, eps = 0
         )
       }
       slice_evals <- NA_integer_
       if (!fix.gamma) {
-        current_lp <- log_eta(eta0)
-        if (!is.finite(current_lp)) {
-          eta0 <- min(max(logit(min(max(gamma, L + 1e-8), U - 1e-8)), eta_lo), eta_hi)
-          current_lp <- log_eta(eta0)
-        }
-        if (!is.finite(current_lp)) {
-          eta0 <- logit(min(max(0, L + 1e-8), U - 1e-8))
-        }
         slice_out <- .exdqlm_uni_slice_bounded(
           x0 = eta0,
           log_density = log_eta,
@@ -1382,21 +1373,13 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
         gamma_log_density <- make_logpost_gamma(reg1, cursam.sigma, cursam.st, cursam.Ut)
         slice_evals <- NA_integer_
         if (!fix.gamma) {
-          current_lp <- gamma_log_density(cursam.gamma)
-          if (!is.finite(current_lp)) {
-            cursam.gamma <- min(max(cursam.gamma, L + 1e-8), U - 1e-8)
-            current_lp <- gamma_log_density(cursam.gamma)
-          }
-          if (!is.finite(current_lp)) {
-            cursam.gamma <- min(max(0, L + 1e-8), U - 1e-8)
-          }
           slice_out <- .exdqlm_uni_slice_bounded(
             x0 = cursam.gamma,
             log_density = gamma_log_density,
             w = slice.width,
             m = slice.max.steps,
-            lower = L + 1e-10,
-            upper = U - 1e-10
+            lower = L,
+            upper = U
           )
           cursam.gamma <- as.numeric(slice_out$value)[1]
           slice_evals <- as.integer(slice_out$evals)
@@ -1410,9 +1393,9 @@ exdqlmMCMC <- function(y,p0,model,df,dim.df,fix.gamma=FALSE,gam.init=NA,fix.sigm
         )
       } else {
         lsiglgam.out <- ex_samp_lsiglgam(reg1, cursam.log.sigma, cursam.logit.gamma, cursam.st, cursam.Ut, chol_Sig.mh)
-        cursam.gamma <- inv.logit(lsiglgam.out$logit.gamma)
+        if (!fix.gamma) cursam.gamma <- inv.logit(lsiglgam.out$logit.gamma)
         cursam.logit.gamma <- lsiglgam.out$logit.gamma
-        cursam.sigma <- exp(lsiglgam.out$log.sigma)
+        if (!fix.sigma) cursam.sigma <- exp(lsiglgam.out$log.sigma)
         cursam.log.sigma <- lsiglgam.out$log.sigma
         n.accept <- n.accept + lsiglgam.out$accept
       }

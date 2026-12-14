@@ -396,7 +396,7 @@ exalStaticMCMC <- function(
   if (!(is.infinite(slice.max.steps) || (is.finite(slice.max.steps) && slice.max.steps >= 1 && floor(slice.max.steps) == slice.max.steps))) {
     slice.max.steps <- Inf
   }
-  eta.slice.bounds <- c(-20, 20)
+  eta.slice.bounds <- c(-Inf, Inf)
   gamma.substeps <- suppressWarnings(as.integer(gamma.substeps)[1])
   if (!is.finite(gamma.substeps) || gamma.substeps < 1L) gamma.substeps <- 1L
   p.global.eta.jump <- as.numeric(p.global.eta.jump)[1]
@@ -445,7 +445,6 @@ exalStaticMCMC <- function(
     val
   }
   validate_gig_inputs <- function(chi, psi, iter, label) {
-    b_floor <- .gig_b_floor()
     chi <- as.numeric(chi)
     bad <- which(!is.finite(chi))
     if (length(bad)) {
@@ -458,7 +457,7 @@ exalStaticMCMC <- function(
     if (!is.finite(psi) || psi <= 0) {
       fail_state(sprintf("%s psi must be finite and > 0; got %.6g", label, psi), iter = iter)
     }
-    list(chi = pmax(chi, b_floor), psi = max(as.numeric(psi)[1], 1e-12))
+    list(chi = chi, psi = as.numeric(psi)[1])
   }
 
   if (is.null(init)) init <- list()
@@ -669,7 +668,7 @@ exalStaticMCMC <- function(
     v <- if (is.null(init$v)) rep(1, n) else as.numeric(init$v)
     if (length(v) != n) v <- rep(v[1], n)
     v <- require_finite_vector(v, "init$v", positive = TRUE)
-    v <- pmax(v, 1e-12)
+    if (any(!is.finite(v) | v <= 0)) stop("Invalid latent GIG draw")
 
     I <- n.burn + n.mcmc * thin
     .exdqlm_progress(
@@ -718,7 +717,7 @@ exalStaticMCMC <- function(
       r <- y - xb - A * v
       shape_sigma <- a_sigma + 1.5 * n
       rate_sigma  <- b_sigma + sum(v) + sum((r * r) / (2 * B * v))
-      sigma <- 1 / stats::rgamma(1, shape = shape_sigma, rate = pmax(rate_sigma, 1e-12))
+      sigma <- 1 / stats::rgamma(1, shape = shape_sigma, rate = rate_sigma)
 
       # (3) v_i | beta, sigma, y_i (GIG with lambda = 1/2)
       r0 <- y - xb
@@ -728,7 +727,7 @@ exalStaticMCMC <- function(
       v <- as.numeric(sample_gig_devroye_vector(
         1L, p = 0.5, a = gig_in$psi, b_vec = gig_in$chi
       )[1, ])
-      v <- pmax(v, 1e-12)
+      if (any(!is.finite(v) | v <= 0)) stop("Invalid latent GIG draw")
 
       if (i > n.burn && ((i - n.burn) %% thin == 0)) {
         ksave <- ksave + 1L
@@ -863,12 +862,12 @@ exalStaticMCMC <- function(
 
   # eta <-> gamma transform on (L,U); ell <-> sigma
   g_from_eta <- function(eta) {
-    s <- stats::plogis(eta); s <- pmin(pmax(s, 1e-12), 1 - 1e-12)
+    s <- stats::plogis(eta)
     L + (U - L) * s
   }
   sig_from_ell <- function(ell) exp(as.numeric(ell)[1L])
   logJ <- function(eta) {
-    s <- stats::plogis(eta); s <- pmin(pmax(s, 1e-12), 1 - 1e-12)
+    s <- stats::plogis(eta)
     log(U - L) + log(s) + log1p(-s)
   }
 
@@ -1104,10 +1103,10 @@ exalStaticMCMC <- function(
       return(NA_real_)
     }
 
-    if (psi <= 1e-12) {
+    if (psi == 0) {
       if (k >= 0) return(NA_real_)
       # GIG(k, chi, 0) with k < 0 reduces to inverse-gamma(shape=-k, rate=chi/2).
-      return(1 / stats::rgamma(1L, shape = -k, rate = pmax(0.5 * chi, 1e-12)))
+      return(1 / stats::rgamma(1L, shape = -k, rate = 0.5 * chi))
     }
 
     as.numeric(sample_gig_devroye_vector(
@@ -1124,7 +1123,7 @@ exalStaticMCMC <- function(
       a_sigma = a_sigma,
       b_sigma = b_sigma
     )
-    eta0 <- .exal_eta_from_gamma(gamma, L, U)
+    eta0 <- log(gamma - L) - log(U - gamma)
     eta_lo <- eta.slice.bounds[1L]
     eta_hi <- eta.slice.bounds[2L]
     log_eta <- function(e) {
@@ -1133,16 +1132,8 @@ exalStaticMCMC <- function(
         stats = stats,
         p0 = p0,
         bounds = c(L, U),
-        log_prior_gamma = log_prior_gamma
+        log_prior_gamma = log_prior_gamma, eps = 0
       )
-    }
-    current_lp <- log_eta(eta0)
-    if (!is.finite(current_lp)) {
-      eta0 <- min(max(eta0, eta_lo + 1e-8), eta_hi - 1e-8)
-      current_lp <- log_eta(eta0)
-    }
-    if (!is.finite(current_lp)) {
-      eta0 <- 0
     }
     slice_out <- .exdqlm_uni_slice_bounded(
       x0 = eta0,
@@ -1153,7 +1144,7 @@ exalStaticMCMC <- function(
       upper = eta_hi
     )
     eta_new <- as.numeric(slice_out$value)[1L]
-    gamma_new <- .exal_gamma_from_eta(eta_new, L, U)
+    gamma_new <- .exal_gamma_from_eta(eta_new, L, U, eps = 0)
     sigma_new <- .exal_sigmagam_sample_sigma_collapsed(
       gamma = gamma_new,
       stats = stats,
@@ -1278,12 +1269,12 @@ exalStaticMCMC <- function(
     v     <- as.numeric(sample_gig_devroye_vector(
       1L, p = 0.5, a = gig_in$psi, b_vec = gig_in$chi
     )[1, ])
-    v <- pmax(v, 1e-12)
+    if (any(!is.finite(v) | v <= 0)) stop("Invalid latent GIG draw")
 
     ## (2) s | rest ~ N^+(mu, tau^2), truncated to (0, Inf)
     r     <- y - xb - A * v
     tau2  <- 1 / (1 + (lambda * lambda) * sigma / (B * v))
-    tau2  <- pmax(tau2, 1e-12)
+    if (any(!is.finite(tau2) | tau2 <= 0)) stop("Invalid conditional variance")
     mu_s  <- tau2 * (lambda * r) / (B * v)
     s     <- as.numeric(sample_truncnorm(1L, n, sts_mu = mu_s, sts_sig2 = tau2)[1, ])
 
@@ -1331,7 +1322,8 @@ exalStaticMCMC <- function(
       psi_sigma  <- (lambda * lambda / B) * sum((s * s) / v)
       k_sigma    <- -(a_sigma + 1.5 * n)
       sigma_new  <- sample_sigma_conditional(k = k_sigma, chi = chi_sigma, psi = psi_sigma)
-      if (is.finite(sigma_new) && sigma_new > 0) sigma <- sigma_new
+      if (!is.finite(sigma_new) || sigma_new <= 0) stop("Invalid conditional scale draw")
+      sigma <- sigma_new
       ell <- log(sigma)
     }
 
@@ -1431,18 +1423,6 @@ exalStaticMCMC <- function(
           eta_lo <- eta.slice.bounds[1]
           eta_hi <- eta.slice.bounds[2]
           eta_w <- max(0.25, 4 * slice.width)
-          if (!is.finite(eta) || eta <= eta_lo || eta >= eta_hi) {
-            eta <- min(max(eta, eta_lo + 1e-8), eta_hi - 1e-8)
-          }
-          current_eta_lp <- logpost_eta(eta, xb, sigma, v, s)
-          if (!is.finite(current_eta_lp)) {
-            mode_out <- find_mode_eta(eta, xb, sigma, v, s)
-            eta <- min(max(mode_out$eta_hat, eta_lo + 1e-8), eta_hi - 1e-8)
-            current_eta_lp <- logpost_eta(eta, xb, sigma, v, s)
-          }
-          if (!is.finite(current_eta_lp)) {
-            eta <- 0
-          }
           slice_out <- .exdqlm_uni_slice_bounded(
             x0 = eta,
             log_density = function(e) logpost_eta(e, xb, sigma, v, s),
@@ -1456,22 +1436,13 @@ exalStaticMCMC <- function(
           slice_evals <- as.integer(slice_out$evals)
           proposal_sd_used <- eta_w
         } else {
-          current_gamma_lp <- logpost_gamma(gamma, xb, sigma, v, s)
-          if (!is.finite(current_gamma_lp)) {
-            gamma <- min(max(gamma, L + 1e-8), U - 1e-8)
-            current_gamma_lp <- logpost_gamma(gamma, xb, sigma, v, s)
-          }
-          if (!is.finite(current_gamma_lp)) {
-            gamma <- min(max(0, L + 1e-8), U - 1e-8)
-            current_gamma_lp <- logpost_gamma(gamma, xb, sigma, v, s)
-          }
           slice_out <- .exdqlm_uni_slice_bounded(
             x0 = gamma,
             log_density = function(g) logpost_gamma(g, xb, sigma, v, s),
             w = slice.width,
             m = slice.max.steps,
-            lower = L + 1e-10,
-            upper = U - 1e-10
+            lower = L,
+            upper = U
           )
           gamma <- as.numeric(slice_out$value)[1]
           eta <- stats::qlogis((gamma - L) / (U - L))
