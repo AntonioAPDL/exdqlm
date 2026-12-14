@@ -213,9 +213,10 @@ record one diagnostics row every \code{trace.every} iterations.}
 start, at each progress checkpoint, and on completion. Intended for
 workflow-level per-case progress logging.}
 
-\item{scale_model}{Optional \code{\link[=exal_scale]{exal_scale()}} specification. The opt-in R
-engine supports structured variational inference or Gibbs with a
-collapsed or conditional shape slice. NULL retains the legacy path.}
+\item{scale_model}{Optional \code{\link[=exal_scale]{exal_scale()}} specification. The scale engine
+uses collapsed or conditional slice sampling. For VB initialization
+pass max_iter and tol in vb_init_controls or a matching converged
+scale fit. Legacy proposal and freeze controls are unsupported.}
 
 \item{case_weights}{Optional nonnegative likelihood masses. Zero removes
 a row. Nonunit weights select marginal slices in MCMC.}

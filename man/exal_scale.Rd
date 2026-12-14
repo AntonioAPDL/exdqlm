@@ -13,7 +13,9 @@ exal_scale(
   support = NULL,
   bounds = NULL,
   nodes = 48L,
-  extrapolate = FALSE
+  extrapolate = FALSE,
+  node_tol = NULL,
+  max_nodes = 256L
 )
 }
 \arguments{
@@ -32,6 +34,12 @@ exal_scale(
 \item{nodes}{Number of quadrature nodes per shape branch and affine integral.}
 
 \item{extrapolate}{Permit log predictors outside the training range.}
+
+\item{node_tol}{Optional positive tolerance for successive fits at doubled
+quadrature resolutions. NULL uses a fixed grid.}
+
+\item{max_nodes}{Upper bound per branch for adaptive quadrature. When set,
+the fit must pass the refinement check to be marked converged.}
 }
 \value{
 An observation scale specification for a static or dynamic fitter.
@@ -40,6 +48,12 @@ An observation scale specification for a static or dynamic fitter.
 The observation scale is sigma times r. Use fixed, externally prepared
 designs (including any centering). A log design cannot contain an intercept.
 The affine model uses one column and a uniform prior on bounds.
+}
+\details{
+Set \code{options(exdqlm.scale_backend = "R")} to select the reference
+implementation. The default \code{"auto"} uses compiled kernels when present.
+The value \code{"cpp"} requires a compiled installation. The controller,
+hyperprior updates and random-number stream remain in R.
 }
 \examples{
 x <- seq(-1, 1, length.out = 20)

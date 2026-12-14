@@ -3,7 +3,7 @@
 ## Development preview
 
 - Add opt-in relative scales for static and dynamic AL and exAL fits using
-  R samplers and structured variational quadrature. Retain the three
+  R and C++ kernels and structured variational quadrature. Retain the three
   existing static coefficient priors.
 - Add fixed state evolution, observation masks and terminal path forecasts.
   Dynamic MCMC scale fits store retrospective mean conditional errors under
@@ -15,6 +15,13 @@
 - Condition the legacy shape update on fixed sigma, remove spurious variance
   for a fixed normalized horseshoe slab and stabilize GIG calculations.
   Affected results can change even without a scale specification.
+
+- Stabilize distribution tails, invert log probabilities and expand
+  quantile brackets. Add an optional Gaussian approximation for normalized
+  RHS, validation of shrinkage initialization and burn-in safeguards.
+- Add adaptive grid controls, static predict and scale summaries,
+  predictive mixture inversion, paired bootstrap checkpoints and process
+  parallelism. Include four executable vignettes and R backend comparisons.
 
 # exdqlm 1.1.2
 

@@ -56,7 +56,7 @@ coefficients, and in-package post hoc synthesis across quantiles.
 ## Development preview for varying observation scales
 
 Existing calls keep their original inference paths. An explicit
-`scale_model = exal_scale()` selects the R implementation of constant scale.
+`scale_model = exal_scale()` selects the new engine at constant scale.
 Other specifications multiply the baseline sigma by a known positive vector,
 a log-linear relative scale or a bounded affine function. Supply a separate
 numeric design without an intercept for learned scales. Use the original
@@ -94,7 +94,14 @@ The default forecast is marginal. Request `joint_path = TRUE` and
 
 These intervals are pointwise and have no automatic coverage guarantee.
 Check convergence, tail information, block length and quadrature resolution.
-The R backend can be expensive for many refits. Run the worked examples with
+Compiled kernels run by default. Use `options(exdqlm.scale_backend = "R")`
+to check the reference implementation, or `"cpp"` to require native routines.
+The fit records its selected backend under `diagnostics$backend`.
+Use `exal_scale_summary(fit)` for aligned observation scales and
+`exal_scale("log", Z = cbind(x), node_tol = 0.001, max_nodes = 256)`
+to request grid refinement for free shape. Supply a new checkpoint
+directory and an integer seed to resume expensive bootstrap runs.
+On Unix, `workers` distributes refits across processes. Run the worked examples with
 `source(system.file("examples", "scale-calibration.R", package = "exdqlm"))`.
 
 ## Installation

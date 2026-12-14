@@ -45,7 +45,8 @@ exdqlmTransferMCMC(
   tf.m0 = NULL,
   tf.C0 = NULL,
   scale_model = NULL,
-  evolution = NULL
+  evolution = NULL,
+  mcmc_control = NULL
 )
 }
 \arguments{
@@ -179,11 +180,26 @@ zero vector of length \eqn{k+1}, where \eqn{k = ncol(X)}.}
 the \eqn{(k+1)\times(k+1)} identity matrix.}
 
 \item{scale_model}{Optional \code{\link[=exal_scale]{exal_scale()}} observation specification.
-Enables the R path with structured quadrature or shape slices.}
+Uses the selected scale backend, with deterministic transitions allowed.
+The varying-scale fit stores observation_scale, observed, evolution and
+diagnostics. Conditional errors are retrospective. Score genuinely issued
+forecasts on withheld outcomes with \code{\link[=exal_score]{exal_score()}}.
+The scale engine supports shape slices and LDVB initialization. Supply
+max_iter and tol in vb_init_controls, or a converged compatible fitting
+object in vb_init_fit. The mcmc_control field thin sets the number of
+post-burn transitions per retained draw. Legacy MH, block freezing and
+bounded stepping-out schedules are unavailable on this path.}
 
 \item{evolution}{Optional fixed innovation covariance, p by p matrix or
 p by p by T array. Supply unit discount factors with fixed evolution.
 Otherwise discount filtering is an algorithmic approximation.}
+
+\item{mcmc_control}{Optional normalized MCMC control list, usually from
+\code{\link[=exal_make_mcmc_control]{exal_make_mcmc_control()}}. When supplied, the core MCMC arguments and
+warmup blocks are read from \code{mcmc_control} first and then merged with the
+explicit function arguments. When omitted, exAL-style dynamic MCMC uses the
+package's conservative default \verb{(sigma, gamma)} warmup profile
+automatically; explicit controls remain the advanced override path.}
 }
 \value{
 An object with classes "\code{exdqlmMCMC}" and "\code{exdqlmFit}"

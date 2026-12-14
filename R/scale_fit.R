@@ -7,10 +7,11 @@
 .scale_fit <- function(y, X, tau, sm, engine, n, ig, pr, bd, lp=NULL, W=NULL,
                        gfix=NULL,sfix=NULL,burn=0,thin=1,maxit=300,tol=1e-6,
                        init=NULL,callback=NULL,dyn=NULL,warm=FALSE,collapse=TRUE,
-                       verbose=FALSE) {
+                       verbose=FALSE,slice_width=.4) {
   start <- proc.time()[3]
+  backend <- .scale_backend()
   .scale_count(n); .scale_count(burn,0); .scale_count(thin); .scale_count(maxit)
-  if(!length(y) || any(!is.finite(y)) || any(!is.finite(X)) ||
+  if(!length(y) || !ncol(X) || any(!is.finite(y)) || any(!is.finite(X)) ||
      length(tau)!=1 || !is.finite(tau) || tau<=0 || tau>=1 ||
      length(ig)!=2 || any(!is.finite(ig)) || min(ig)<=0 ||
      length(bd)!=2 || any(!is.finite(bd)) || bd[1]>=0 || bd[2]<=0 ||
@@ -29,7 +30,10 @@
   sm <- .scale_setup(sm,length(y))
   if(!is.null(init)) {
     if(!is.list(init) || any(!names(init)%in%c("beta","delta","gamma","sigma")) ||
-       (length(init)>0 && is.null(names(init))) || any(!is.finite(unlist(init))) ||
+       (length(init)>0 && is.null(names(init))) || anyDuplicated(names(init)) ||
+       !all(vapply(init,is.numeric,logical(1))) || any(!is.finite(unlist(init))) ||
+       (!is.null(init$sigma) && (length(init$sigma)!=1 || init$sigma<=0)) ||
+       (!is.null(init$gamma) && (length(init$gamma)!=1 || init$gamma<=bd[1] || init$gamma>=bd[2])) ||
        (!is.null(init$beta) && length(init$beta)!=ncol(X)) ||
        (!is.null(init$delta) && (is.null(sm$Z) || length(init$delta)!=ncol(sm$Z))) ||
        (!is.null(init$delta) && sm$type=="affine" &&
@@ -39,7 +43,7 @@
       stop("Initialize the structured factor through beta and delta only")
   }
   if(is.null(W)) W <- rep(1,length(y))
-  if(!is.numeric(W) || length(W)!=length(y) || any(!is.finite(W)) || min(W)<0 ||
+  if(!is.numeric(W) || !is.null(dim(W)) || !is.finite(sum(W)) || length(W)!=length(y) || any(!is.finite(W)) || min(W)<0 ||
      !any(W>0)) stop("Invalid case weights")
   if(any(W==0)) {
     keep <- W>0
@@ -60,12 +64,31 @@
   if(is.null(dyn)) {
     out$scale_refit <- list(y=y,X=X,tau=tau,sm=sm,engine=engine,n=n,ig=ig,pr=pr,bd=bd,
                             lp=lp,gfix=gfix,sfix=sfix,burn=burn,thin=thin,maxit=maxit,
-                            tol=tol,init=init,warm=warm,collapse=collapse)
+                            tol=tol,init=init,warm=warm,collapse=collapse,slice_width=slice_width)
   }
-  if(verbose) message(engine," / ",sm$type," scale (R)")
+  if(verbose) message(engine," / ",sm$type," scale (",backend,")")
   if(vb || warm) {
     fit <- do.call(.scale_vb,c(args,list(maxit=maxit,tol=tol)))
-    if(!vb) args$init <- list(beta=fit$b,delta=fit$d,sigma=fit$s,gamma=fit$g)
+    refinement <- NULL
+    if(!is.null(sm$node_tol) && (is.null(gfix) || link=="affine")) {
+      # Refit from the same start to distinguish grid drift from extra iterations.
+      moments <- function(a) c(a$b,a$V,a$d,a$C,a$s,a$g,unlist(a$xi),a$theta$sm,a$theta$sC)
+      repeat {
+        prev <- moments(fit)
+        sm$nodes <- min(sm$max_nodes,2*sm$nodes)
+        args$sm <- sm
+        fit <- do.call(.scale_vb,c(args,list(maxit=maxit,tol=tol)))
+        err <- max(abs(moments(fit)-prev)/(1+abs(prev)))
+        refinement <- rbind(refinement,data.frame(nodes=sm$nodes,error=err,iter=fit$iter))
+        if(err <= sm$node_tol || sm$nodes>=sm$max_nodes) break
+      }
+      if(err>sm$node_tol) fit$converged <- FALSE
+    }
+    if(!vb) {
+      args$init <- utils::modifyList(list(beta=fit$b,delta=fit$d,sigma=fit$s,gamma=fit$g),
+                                    if(is.null(init)) list() else init)
+      out$warm_start <- list(converged=fit$converged,iter=fit$iter)
+    }
   }
   if(vb) {
     state <- fit$prior
@@ -79,8 +102,13 @@
                          structured=list(grid=data.frame(gamma=fit$grid,weight=fit$weights,
                            k=fit$k,chi=fit$chi,psi=fit$psi)))
     out$diagnostics <- list(elbo=fit$bound,change=fit$change,
-                            objective=if(pr$type=="rhs" || (!is.null(dyn) && is.null(dyn$Q)))
+                            objective=if((pr$type=="rhs" && !identical(pr$controls$rhs_vb,"gaussian")) || (!is.null(dyn) && is.null(dyn$Q)))
                               "proxy" else "quadrature", nodes=sm$nodes)
+    out$diagnostics$refinement <- refinement
+    out$diagnostics$scale_stalled <- fit$scale_stalled
+    out$diagnostics$shape_node_ess <- if(is.null(gfix)) 1/sum(fit$weights^2) else NA_real_
+    out$diagnostics$affine_node_ess <- if(link=="affine") 1/sum(fit$affine$weights^2) else NA_real_
+    if(al) out$qsig <- list(E_sigma=fit$s,E_invsigma=fit$xi$xi_siginv)
     sm$q <- list(m=fit$d,V=fit$C,affine=fit$affine)
     sm$draws <- switch(link,log=sweep(matrix(stats::rnorm(n*length(fit$d)),n)%*%chol(fit$C),2,fit$d,"+"),
       affine=matrix(sample(fit$affine$nodes,n,TRUE,fit$affine$weights),n),fixed=NULL)
@@ -90,7 +118,7 @@
       .scale_drawS(fit$k,fit$chi[j],fit$psi[j]),numeric(1)) else rep(sfix,n)
     if(is.null(dyn)) b <- sweep(matrix(stats::rnorm(n*p),n)%*%chol(fit$V),2,fit$b,"+")
   } else {
-    fit <- do.call(.scale_mc,c(args,list(n=n,burn=burn,thin=thin,callback=callback,collapse=collapse)))
+    fit <- do.call(.scale_mc,c(args,list(n=n,burn=burn,thin=thin,callback=callback,collapse=collapse,slice_width=slice_width)))
     state <- fit$state
     b <- fit$draws[,seq_len(p),drop=FALSE]
     last <- ncol(fit$draws)
@@ -106,7 +134,10 @@
       out$samp.tau <- fit$shrink[,p+1]; out$samp.c2 <- fit$shrink[,p+2]
     }
   }
-  out$diagnostics$backend <- "R"
+  out$diagnostics$backend <- backend
+  out$diagnostics$backend_requested <- getOption("exdqlm.scale_backend","auto")
+  if(backend=="R" && out$diagnostics$backend_requested=="auto")
+    out$diagnostics$fallback <- "Native entry points absent"
   out$observation_scale <- sm
   out$samp.sigma <- coda::as.mcmc(s)
   out$samp.gamma <- coda::as.mcmc(g)
@@ -114,6 +145,8 @@
     out$samp.beta <- coda::as.mcmc(b)
     out$beta_prior <- list(type=pr$type,controls=pr$controls,state=state,
                              summary=if(vb) pr$summary_vb(state) else pr$summary_mcmc(state,b[n,]))
+    if(vb && isTRUE(out$beta_prior$summary$collapse_flag)) out$converged <- FALSE
+    if(vb && pr$type!="ridge") .static_rhs_maybe_warn_collapse(out$beta_prior$summary,pr$controls)
     class(out) <- .exal_static_fit_class(paste0("exalStatic",engine))
   } else out <- .scale_dynamic_output(out,dyn,fit,engine,n)
   out$run.time <- unname(proc.time()[3]-start)

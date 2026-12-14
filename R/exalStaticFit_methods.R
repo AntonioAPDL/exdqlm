@@ -10,7 +10,7 @@
 
 .exal_static_fit_print <- function(x) {
   if (!is.null(x$observation_scale))
-    cat("Relative scale", x$observation_scale$type, "| R backend", x$diagnostics$evolution, "\n")
+    cat("Relative scale", x$observation_scale$type, "| backend", x$diagnostics$backend, "\n")
   n <- if (!is.null(x$X)) nrow(as.matrix(x$X)) else if (!is.null(x$misc$n)) as.integer(x$misc$n) else NA_integer_
   p <- if (!is.null(x$X)) ncol(as.matrix(x$X)) else if (!is.null(x$misc$p)) as.integer(x$misc$p) else NA_integer_
   conv <- .exdqlm_convergence_info(x)
@@ -76,8 +76,6 @@
 }
 
 .exal_static_fit_summary <- function(x, max.coef = 6L) {
-  if (!is.null(x$observation_scale))
-    cat("Relative scale", x$observation_scale$type, "| R backend", x$diagnostics$evolution, "\n")
   scalar_info <- .exdqlm_scalar_summary(x)
   beta_info <- .exal_static_beta_summary(x, max.coef = max.coef)
   draw_info <- data.frame(

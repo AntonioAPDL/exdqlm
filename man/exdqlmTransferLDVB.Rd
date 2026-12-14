@@ -100,7 +100,14 @@ LDVB fit.}
 \item{debug_every}{Integer; frequency (in iterations) for shape prints when \code{debug_shapes=TRUE}.}
 
 \item{scale_model}{Optional \code{\link[=exal_scale]{exal_scale()}} observation specification.
-Enables the R path with structured quadrature or shape slices.}
+Uses the selected scale backend, with deterministic transitions allowed.
+The varying-scale fit stores observation_scale, observed, evolution and
+diagnostics. Conditional errors are retrospective. Score genuinely issued
+forecasts on withheld outcomes with \code{\link[=exal_score]{exal_score()}}.
+The scale engine integrates the structured shape and scale factor by
+quadrature. Its stopping tolerance is at most 1e-4. Initialize the
+location path through exps0. Free scalar shape and scale are updated
+jointly from that path, independently of gam.init and sig.init.}
 
 \item{evolution}{Optional fixed innovation covariance, p by p matrix or
 p by p by T array. Supply unit discount factors with fixed evolution.

@@ -21,7 +21,8 @@
   future_scale = NULL,
   future_evolution = NULL,
   discount_forecast = c("legacy", "propagated"),
-  joint_path = FALSE
+  joint_path = FALSE,
+  predictive_method = c("empirical", "mixture")
 )
 }
 \arguments{
@@ -74,6 +75,11 @@ generation when \code{return.draws = TRUE}. If provided, the previous
 
 \item{joint_path}{Simulate coherent trajectories from aligned terminal
 draws on the opt-in state path. Requires return.draws = TRUE.}
+
+\item{predictive_method}{For scale fits with draws, estimate the predictive
+quantile empirically or by inverting the mean conditional CDF at each
+horizon. The latter integrates out observation noise for fixed draws
+of the parameters and future states.}
 }
 \value{
 An object of class "\code{exdqlmForecast}" containing the following:

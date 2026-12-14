@@ -10,6 +10,14 @@
 #' @param support Declared two endpoints of the affine predictor domain.
 #' @param bounds Two increasing bounds for the affine slope.
 #' @param nodes Number of quadrature nodes per shape branch and affine integral.
+#' @details Set `options(exdqlm.scale_backend = "R")` to select the reference
+#'   implementation. The default `"auto"` uses compiled kernels when present.
+#'   The value `"cpp"` requires a compiled installation. The controller,
+#'   hyperprior updates and random-number stream remain in R.
+#' @param node_tol Optional positive tolerance for successive fits at doubled
+#'   quadrature resolutions. NULL uses a fixed grid.
+#' @param max_nodes Upper bound per branch for adaptive quadrature. When set,
+#'   the fit must pass the refinement check to be marked converged.
 #' @param extrapolate Permit log predictors outside the training range.
 #' @return An observation scale specification for a static or dynamic fitter.
 #' @examples
@@ -21,9 +29,14 @@
 #' @export
 exal_scale <- function(type = c("constant", "known", "log", "affine"),
                        Z = NULL, offset = NULL, mean = NULL, precision = NULL,
-                       support = NULL, bounds = NULL, nodes = 48L, extrapolate = FALSE) {
+                       support = NULL, bounds = NULL, nodes = 48L, extrapolate = FALSE,
+                       node_tol = NULL, max_nodes = 256L) {
   type <- match.arg(type)
   .scale_count(nodes, 8L)
+  .scale_count(max_nodes, 8L)
+  if (!is.null(node_tol) && (length(node_tol)!=1 || !is.numeric(node_tol) ||
+      !is.finite(node_tol) || node_tol<=0 || max_nodes<=nodes))
+    stop("Adaptive quadrature requires positive node_tol and max_nodes > nodes")
   if (!is.logical(extrapolate) || length(extrapolate)!=1 || is.na(extrapolate))
     stop("extrapolate must be TRUE or FALSE")
   if (type != "known" && !is.null(offset)) stop("offset requires type = known")
@@ -31,10 +44,14 @@ exal_scale <- function(type = c("constant", "known", "log", "affine"),
     stop("Gaussian controls require a log link")
   if (type != "affine" && (!is.null(support) || !is.null(bounds)))
     stop("support and bounds require an affine link")
-  if (type == "known") .scale_positive(offset)
+  if (type == "known") {
+    .scale_positive(offset)
+    if(!is.null(dim(offset))) stop("Known scale offsets must be a vector")
+  }
   if (type %in% c("constant","known")) {
     if (!is.null(Z)) stop("Unexpected scale design")
   } else {
+    if(is.null(Z)) stop("Supply the scale design Z")
     Z <- as.matrix(Z)
     p <- ncol(Z)
     if (!is.numeric(Z) || !p || any(!is.finite(Z)) || anyDuplicated(colnames(Z)) ||
@@ -55,7 +72,7 @@ exal_scale <- function(type = c("constant", "known", "log", "affine"),
   }
   structure(list(type=type, Z=Z, offset=offset, mean=mean, precision=precision,
                  support=support, bounds=bounds, nodes=nodes, extrapolate=extrapolate,
-                 schema_version=1L),class="exalScale")
+                 node_tol=node_tol, max_nodes=max_nodes, schema_version=1L),class="exalScale")
 }
 
 .scale_positive <- function(x) {

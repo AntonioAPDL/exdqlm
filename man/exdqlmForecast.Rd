@@ -20,7 +20,8 @@ exdqlmForecast(
   future_scale = NULL,
   future_evolution = NULL,
   discount_forecast = c("legacy", "propagated"),
-  joint_path = FALSE
+  joint_path = FALSE,
+  predictive_method = c("empirical", "mixture")
 )
 }
 \arguments{
@@ -74,6 +75,11 @@ generation when \code{return.draws = TRUE}. If provided, the previous
 
 \item{joint_path}{Simulate coherent trajectories from aligned terminal
 draws on the opt-in state path. Requires return.draws = TRUE.}
+
+\item{predictive_method}{For scale fits with draws, estimate the predictive
+quantile empirically or by inverting the mean conditional CDF at each
+horizon. The latter integrates out observation noise for fixed draws
+of the parameters and future states.}
 }
 \value{
 An object of class "\code{exdqlmForecast}" containing the following:
@@ -90,6 +96,12 @@ intervals (e.g., \code{0.95}).
 \item \code{samp.fore} Optional posterior predictive forecast draws
 (\code{k x n.samp}) returned when \code{return.draws = TRUE}.
 }
+Scale fits require a prefix ending at start.t and explicit future designs.
+With draws, signal_draws stores simulated locations, draw_index identifies
+their aligned parameter draws and predictive_quantile estimates the fitted
+level of the observation distribution. ff remains the mean latent signal.
+Marginal forecasts independently simulate accumulated innovations for
+each horizon. Use joint_path for cross-horizon inference.
 }
 \description{
 Computes filtered and \code{k}-step-ahead forecast quantiles from a fitted

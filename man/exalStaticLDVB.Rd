@@ -50,7 +50,10 @@ exalStaticLDVB(
 (Nishimura-Suchard regularized horseshoe with a closed-form
 inverse-gamma hierarchy for static inference).}
 
-\item{beta_prior_controls}{Optional list of prior-specific controls. For
+\item{beta_prior_controls}{Optional list of prior-specific controls.
+In the normalized RHS model, rhs_vb = "gaussian" selects a Gaussian
+log-scale approximation with quadrature instead of the default
+"laplace_delta". For
 RHS-family priors (that is, when \code{beta_prior} is \code{"rhs"} or
 \code{"rhs_ns"}), supported keys include:
 \code{tau0}, \code{nu}, \code{s} or \code{s2}, \code{shrink_intercept},
@@ -135,9 +138,9 @@ the built-in RHS-family \code{tau} warmup defaults.}
 
 \item{verbose}{Logical; print progress.}
 
-\item{scale_model}{Optional \code{\link[=exal_scale]{exal_scale()}} specification. The opt-in R
-engine supports structured variational inference or Gibbs with a
-collapsed or conditional shape slice. NULL retains the legacy path.}
+\item{scale_model}{Optional \code{\link[=exal_scale]{exal_scale()}} specification. The scale engine
+uses structured numerical quadrature, with node refinement available
+through node_tol. Legacy Laplace controls are unsupported.}
 
 \item{case_weights}{Optional nonnegative likelihood masses. Zero removes
 a row. Nonunit weights select marginal slices in MCMC.}

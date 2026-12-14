@@ -15,7 +15,10 @@ exal_uncertainty(
   refit = NULL,
   block_length = NULL,
   weights = NULL,
-  monotone = FALSE
+  monotone = FALSE,
+  workers = 1L,
+  checkpoint = NULL,
+  split_weights = NULL
 )
 }
 \arguments{
@@ -39,6 +42,20 @@ a refitted static model. Required for legacy fits and learned preprocessing.}
 \item{weights}{Optional positive B by n matrix for shared paired weights.}
 
 \item{monotone}{Enforce monotonicity for each future forecast replicate.}
+
+\item{workers}{Number of Unix fork workers for independent outer replicates.
+Use one (the default) in graphical sessions, on Windows, or when linked
+numeric libraries are unsafe to fork. Set BLAS and OpenMP threads to one
+before starting R when forking.}
+
+\item{checkpoint}{Optional private directory for completed replicates.
+Supply a seed and reuse the same saved fit, package build, RNG settings
+and inputs to resume. Use a new directory after changing code or external
+dependencies. Do not share one directory across concurrent calls.
+Custom refit callbacks are ineligible because their state is not verified.}
+
+\item{split_weights}{Optional positive B by calibration-size matrix for
+held-out data. It should be generated independently of the fitting masses.}
 }
 \value{
 An exalUncertainty object with pointwise intervals, outer estimates,
@@ -48,4 +65,13 @@ shifts and resampling metadata. No general coverage guarantee applies.
 Refit once per weight vector and keep one estimate per replicate.
 The calendar method conditions on the issued forecasts. It describes
 recalibration uncertainty, not inference on a latent state.
+}
+\details{
+Masses and replicate-specific seeds are generated in the parent.
+With a seed, scheduling and resume order leave the estimates unchanged.
+Any failed replicate stops inference. The exalRefitError condition records
+its index, seed and masses. Re-run with the same checkpoint to recompute
+missing entries. The mean_mcse field describes simulation error of the
+outer mean, assuming independent replicates. It does not assess endpoints
+or quantify mixing of inner MCMC chains.
 }

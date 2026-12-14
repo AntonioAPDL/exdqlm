@@ -169,9 +169,10 @@
 #' }
 #' @export
 #'
-#' @param scale_model Optional [exal_scale()] specification. The opt-in R
-#'   engine supports structured variational inference or Gibbs with a
-#'   collapsed or conditional shape slice. NULL retains the legacy path.
+#' @param scale_model Optional [exal_scale()] specification. The scale engine
+#'   uses collapsed or conditional slice sampling. For VB initialization
+#'   pass max_iter and tol in vb_init_controls or a matching converged
+#'   scale fit. Legacy proposal and freeze controls are unsupported.
 #' @param case_weights Optional nonnegative likelihood masses. Zero removes
 #'   a row. Nonunit weights select marginal slices in MCMC.
 #' @param fixed_gamma,fixed_sigma Optional fixed shape and baseline scale.
@@ -290,7 +291,7 @@ exalStaticMCMC <- function(
     V0 = V0,
     beta_prior_controls = beta_prior_controls,
     warn_rhs_b0 = !b0_missing,
-    warn_rhs_V0 = !V0_missing
+    warn_rhs_V0 = !V0_missing, mcmc_burn = n.burn
   )
   if (!is.null(scale_model) || !is.null(case_weights) ||
       !is.null(fixed_gamma) || !is.null(fixed_sigma)) {
@@ -303,13 +304,33 @@ exalStaticMCMC <- function(
     kernel <- match.arg(mh.proposal)
     if (!kernel %in% c("slice","collapsed_slice"))
       stop("With scale_model use slice or collapsed_slice")
-    if (!is.null(vb_init_fit) || !is.null(vb_init_controls) || !is.null(sigmagam_controls) ||
-        gamma.substeps != 1 || p.global.eta.jump != 0)
-      stop("Unsupported scale-engine controls. Use init or init.from.vb without legacy controls")
+    if (!is.null(sigmagam_controls) || gamma.substeps != 1 || p.global.eta.jump != 0)
+      stop("Scale models use one unfrozen slice update per sweep")
+    if (!is.null(vb_init_controls) && (!is.list(vb_init_controls) ||
+        any(!names(vb_init_controls)%in%c("max_iter","tol"))))
+      stop("Scale warm starts support max_iter and tol")
+    if (!is.null(vb_init_fit)) {
+      v <- vb_init_fit
+      spec <- .scale_setup(scale_model,n)
+      z <- v$scale_refit
+      if (!isTRUE(init.from.vb) || !inherits(v,"exalStaticLDVB") || is.null(z) ||
+          !isTRUE(v$converged) || !identical(y,v$y) || !identical(X,v$X) ||
+          !identical(p0,v$p0) || !identical(z$sm,spec) ||
+          !identical(z$gfix,fixed_gamma) || !identical(z$sfix,fixed_sigma) ||
+          !identical(v$beta_prior$type,beta_prior_obj$type) ||
+          !identical(as.numeric(v$case_weights),as.numeric(if(is.null(case_weights)) rep(1,n) else case_weights)))
+        stop("Expected a converged, compatible scale LDVB fit and init.from.vb = TRUE")
+      seed <- list(beta=v$qbeta$m,sigma=v$qsiggam$sigma_mean,gamma=v$qsiggam$gamma_mean)
+      if(!is.null(spec$Z)) seed$delta <- v$observation_scale$q$m
+      init <- utils::modifyList(seed,if(is.null(init)) list() else init)
+      init.from.vb <- FALSE
+    }
     return(.scale_fit(y,X,p0,scale_model,"MCMC",n.mcmc,c(a_sigma,b_sigma),
                       beta_prior_obj,gamma_bounds,log_prior_gamma,case_weights,
                       fixed_gamma,fixed_sigma,n.burn,thin,init=init,callback=progress_callback,
-                      warm=init.from.vb,collapse=kernel=="collapsed_slice",verbose=verbose))
+                      maxit=if(is.null(vb_init_controls$max_iter)) 300L else vb_init_controls$max_iter,
+                      tol=if(is.null(vb_init_controls$tol)) 1e-6 else vb_init_controls$tol,
+                      warm=init.from.vb,collapse=kernel=="collapsed_slice",verbose=verbose,slice_width=slice.width))
   }
 
   rhs_active_idx <- if (.static_is_rhs_family(beta_prior_obj$type)) {
