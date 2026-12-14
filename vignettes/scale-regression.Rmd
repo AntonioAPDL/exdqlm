@@ -1,0 +1,126 @@
+---
+title: "Heteroskedastic AL and exAL regression"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Heteroskedastic AL and exAL regression}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 6.6,
+                      fig.height = 3.9, dpi = 120)
+```
+
+Which part of a quantile fit changes when the noise grows with a predictor?
+This example compares two likelihoods and two scale specifications against
+an exact Gaussian quantile. Each fit uses the same observations and the same
+linear design for the quantile.
+
+## A known answer
+
+Let $Y = 1 + 2x + (1 + 0.5x) Z$ with $Z$ standard normal. Writing
+$z = \Phi^{-1}(\tau)$ gives the conditional quantile
+$Q_\tau(x) = (1+z) + (2+0.5z)x$. Thus variation in the conditional spread
+changes the quantile slope away from the median.
+
+```{r sample}
+library(exdqlm)
+set.seed(123)
+tau <- 0.25
+x <- seq(-1, 1, length.out = 160)
+X <- cbind(intercept = 1, x = x)
+r <- 1 + 0.5 * x
+y <- 1 + 2 * x + r * rnorm(length(x))
+z <- qnorm(tau)
+beta <- c(1 + z, 2 + 0.5 * z)
+truth <- drop(X %*% beta)
+stopifnot(max(abs(truth - (1 + 2 * x + r * z))) < 1e-12)
+```
+
+## Fit matched alternatives
+
+The working scale is $\sigma r(x)$. With an affine multiplier,
+$r(x) = 1 + \delta x$, declare the predictor domain and slope bounds
+before fitting. The choices below guarantee $r(x) \geq 0.1$ everywhere
+on the domain. The fit estimates $\delta$ without seeing the true value.
+
+```{r matched}
+constant <- exal_scale()
+affine <- exal_scale("affine", Z = cbind(x = x), support = c(-1, 1),
+                     bounds = c(-0.9, 0.9))
+
+fit_one <- function(al, specification) {
+  fit <- exalStaticLDVB(y, X, p0 = tau, al.ind = al,
+                        scale_model = specification, n.samp = 80,
+                        max_iter = 500, verbose = FALSE)
+  stopifnot(fit$converged)
+  fit
+}
+fits <- list(AL = fit_one(TRUE, constant),
+             AL_affine = fit_one(TRUE, affine),
+             exAL = fit_one(FALSE, constant),
+             exAL_affine = fit_one(FALSE, affine))
+q <- vapply(fits, exal_quantile, numeric(length(x)))
+round(data.frame(iterations = vapply(fits, function(a) a$iter, numeric(1)),
+                 rmse = sqrt(colMeans((q - truth)^2))), 4)
+```
+
+Here `al.ind = TRUE` fixes the shape to zero. With `FALSE`, the extended
+asymmetric Laplace (exAL) model estimates a common shape. An explicit
+`exal_scale()` puts even the constant model on the same fitting path as the
+varying-scale models. The variational fit integrates the shape on a grid
+and retains its dependence with the baseline scale. To check integration
+sensitivity, set `node_tol` and `max_nodes` in `exal_scale()` and inspect
+`fit$diagnostics$refinement` on the refitted object. This compares fitted
+moments on successively finer grids.
+
+Compiled kernels are selected automatically when available. Inspect
+`fit$diagnostics$backend` to see which implementation ran. To compare
+with the R reference, save `old <- options(exdqlm.scale_backend = "R")`,
+refit the example and restore the settings with `options(old)`.
+
+```{r curves, fig.cap="True and fitted first quartiles on the common design. Points are observations."}
+cols <- c("#1B2435", "#0072B2", "#C65409")
+plot(x, y, col = "#AAB5BE", pch = 16, cex = 0.65, las = 1, ylab = "Response")
+matlines(x, cbind(truth, q[, "AL_affine"], q[, "exAL_affine"]),
+         lty = 1:3, col = cols, lwd = 2.4)
+legend("topleft", c("Truth", "AL affine", "exAL affine"),
+       col = cols, lty = 1:3, lwd = 2.4, bty = "n", cex = 0.88)
+```
+
+The RMSE compares estimated locations with truth on this design. One
+sample cannot establish a ranking. With real data, compare check loss
+on untouched observations using the same evaluation rows for all methods.
+
+## Interpret the scale and predict
+
+For AL the expected negative log likelihood at the true quantile depends
+on the working scale $s$ through $\log s + E[\rho_\tau(Y-Q_\tau)]/s$.
+Its minimum occurs at the expected check loss. In this Gaussian example
+that expectation is $r(x)\phi(z)$, since
+$\int_{-\infty}^z u\phi(u)\,du=-\phi(z)$. The AL baseline scale
+therefore targets $\phi(z)$, while the Gaussian baseline standard
+deviation is one.
+
+```{r check}
+a <- fits$AL_affine
+round(rbind(population = c(sigma = dnorm(z), delta = 0.5),
+            fitted = c(a$qsiggam$sigma_mean, a$observation_scale$q$m)), 3)
+
+x_new <- c(-0.8, 0, 0.8)
+X_new <- cbind(intercept = 1, x = x_new)
+Z_new <- cbind(x = x_new)
+data.frame(x = x_new,
+           truth = drop(X_new %*% beta),
+           signal = exal_quantile(a, X_new, Z_new),
+           predictive = exal_quantile(a, X_new, Z_new, target = "predictive"))
+```
+
+The signal averages fitted locations. The predictive estimate inverts
+the average conditional CDF over parameter draws. Increase `n.samp` to
+reduce simulation noise in that inversion. Supply future scale values
+known at prediction time, keeping the training transformations and column
+names. For externally specified multipliers use
+`exal_scale("known", offset = r)`. For a positive log-linear multiplier use
+`exal_scale("log", Z = cbind(x = x))` and omit the intercept from `Z`.

@@ -1,0 +1,134 @@
+---
+title: "Dynamic quantiles, joint forecasts and calendar calibration"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Dynamic quantiles, joint forecasts and calendar calibration}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 6.6,
+                      fig.height = 4.0, dpi = 120)
+```
+
+A latent quantile trajectory and a forecast for a future observation
+answer different questions. This example simulates the trajectory so
+we can inspect it directly. We then evaluate a rolling forecasting rule
+with delayed observations.
+
+## Fit the first 60 observations
+
+Suppose the state follows a random walk with Gaussian innovations of
+variance $0.01$. Conditional on the state, the response has an asymmetric
+Laplace (AL) distribution with known relative scale $r_t$ and baseline
+scale $0.12$. The state is its conditional 30th percentile. The scale
+depends only on time, so future values are available at issue.
+
+```{r simulate}
+library(exdqlm)
+set.seed(922)
+tau <- 0.3
+n <- 60
+h <- 8
+r <- function(t) 1 + 0.45 * sin(2 * pi * t / 18)
+tt <- seq_len(n + h)
+theta <- cumsum(rnorm(n + h, sd = 0.1))
+y <- rexal(n + h, p0 = tau, mu = theta, sigma = 0.12 * r(tt), gamma = 0)
+```
+
+A fixed evolution variance requires unit discounts. With no explicit
+evolution covariance, discounting adapts the evolution to the filtering
+covariance. The fixed specification here makes the state law explicit.
+The model learns the baseline scale.
+
+```{r level}
+fit <- exdqlmLDVB(
+  y[seq_len(n)], p0 = tau, model = polytrendMod(1, 0, 1), df = 1,
+  dim.df = 1, dqlm.ind = TRUE, evolution = matrix(0.01),
+  scale_model = exal_scale("known", offset = r(seq_len(n))),
+  vb_control = list(max_iter = 400), n.samp = 300, verbose = FALSE
+)
+stopifnot(fit$converged)
+```
+
+## Propagate aligned paths
+
+Fit through the forecast origin. Request paths so that each draw
+propagates the same terminal state across horizons. Supply the future
+observation scales and evolution schedule in horizon order.
+
+```{r forecast}
+future <- n + seq_len(h)
+fc <- predict(fit, start.t = n, k = h,
+              fFF = matrix(1), fGG = matrix(1),
+              future_evolution = matrix(0.01), future_scale = r(future),
+              return.draws = TRUE, joint_path = TRUE, seed = 903)
+round(data.frame(horizon = seq_len(h), signal = fc$ff,
+                 predictive = fc$predictive_quantile,
+                 observed = y[future]), 3)
+```
+
+The expected latent level `ff` stays constant for a random walk. The
+predictive quantile integrates state and observation uncertainty.
+The ribbon below uses draws of the latent signal. Intervals for future
+observations can instead be computed from `fc$samp.fore`. With only
+300 paths, Monte Carlo variation may be visible. Set
+`predictive_method = "mixture"` to integrate out observation noise by
+inverting the mean conditional CDF at each horizon.
+
+```{r paths, fig.cap="True latent level and fitted mean. Shading shows pointwise 90% intervals for the latent signal. The vertical line marks the origin."}
+paths <- rbind(fit$samp.theta[1, , ], fc$signal_draws)
+band <- apply(paths, 1, quantile, probs = c(0.05, 0.95))
+plot(tt, theta, type = "n", xlab = "Time", ylab = "Latent quantile",
+     ylim = range(theta, band), las = 1)
+polygon(c(tt, rev(tt)), c(band[1, ], rev(band[2, ])),
+        border = NA, col = "#D0E9F4")
+abline(v = n, lty = 3)
+lines(tt, theta, col = "#1B2435", lwd = 2)
+lines(tt, c(fit$theta.out$sm[1, ], fc$ff), col = "#0072B2", lwd = 2, lty = 2)
+legend("bottomleft", c("True state", "Smoothed or forecast mean"),
+       col = c("#1B2435", "#0072B2"), lty = 1:2, lwd = 2, bty = "n")
+```
+
+## Score issued forecasts with a reporting delay
+
+For a separate exercise on this series, consider a simple persistence
+forecast equal to the last available observation. This example uses a
+one-period delay. At origin $t$ the callback sees the prefix up to $t$
+with the final observation masked. A fitted forecasting rule would also
+need to re-estimate every model and transformation on that prefix.
+
+```{r rolling}
+issue <- function(prefix, origin, horizons, level) {
+  last <- tail(prefix[is.finite(prefix)], 1)
+  data.frame(raw_q = rep(last, length(horizons)),
+             spread = r(origin + horizons))
+}
+records <- exal_rolling(y, origins = 10:64, horizons = 1:3, issue = issue,
+                        level = tau, reporting_lag = 1)
+correction <- exal_calibrate(records, "standardized", as_of = 44)
+evaluation <- subset(records, origin > 44)
+scored <- exal_score(correction, evaluation, as_of = 68)
+aggregate(cbind(raw_loss, corrected_loss, raw_hit, corrected_hit) ~ horizon,
+          data = scored, FUN = mean)
+```
+
+The shift for each horizon uses only outcomes available by time 44.
+Score the frozen correction against the same raw forecasts. Lower check
+loss is better and a hit means the observation fell at or below the
+issued quantile. Overlapping horizons induce dependence.
+
+```{r blocks}
+u <- exal_uncertainty(correction, newdata = subset(evaluation, origin == 45),
+                      block_length = 5, B = 39, level = 0.90, seed = 711)
+round(u$summary, 3)
+```
+
+Each calendar block gets a shared weight across origins and horizons.
+These illustrative intervals describe variation in the correction
+conditional on the records. They omit the uncertainty of rebuilding an
+entire history. For that question, `exal_trajectory()` requires a model
+for simulating full histories and a function for the corresponding true
+forecast quantiles. Increase the replication count and vary the block
+length before interpreting endpoints.

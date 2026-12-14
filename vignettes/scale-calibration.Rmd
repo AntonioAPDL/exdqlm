@@ -1,0 +1,127 @@
+---
+title: "Quantile calibration and Bayesian bootstrap intervals"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Quantile calibration and Bayesian bootstrap intervals}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 6.6,
+                      fig.height = 3.8, dpi = 120)
+```
+
+A correction estimates a shift at one quantile level. Its value depends
+on the prediction problem. Keep a raw estimate in the comparison,
+especially when the location and scale models already fit well.
+
+## Separate fitting, calibration and evaluation
+
+At each design point we simulate three independent responses. The
+first sample fits the model. The second estimates the shifts. The last
+evaluates the prespecified alternatives on common test observations.
+
+```{r data}
+library(exdqlm)
+set.seed(182)
+tau <- 0.3
+x <- seq(-1, 1, length.out = 60)
+X <- cbind(intercept = 1, x = x)
+Z <- cbind(x = x)
+truth <- 0.5 + 1.5 * x
+sample_y <- function() {
+  truth + exp(0.4 * x) * (rnorm(length(x)) - qnorm(tau))
+}
+train <- sample_y()
+cal <- sample_y()
+test <- sample_y()
+f <- exalStaticLDVB(train, X, p0 = tau, al.ind = TRUE,
+                    scale_model = exal_scale("log", Z = Z),
+                    max_iter = 500, n.samp = 30, verbose = FALSE)
+stopifnot(f$converged)
+```
+
+Here `truth` gives the exact conditional quantile at the fitted level.
+The scale design has no intercept because the baseline scale is free.
+
+## Compare the shifts
+
+Let $e_i$ be the calibration residual relative to the fitted location
+and $r_i$ its fitted positive relative scale. A shift has the form
+$a+b r_i$. With unit case weights, the following rules estimate $a,b$.
+
+| Method | Rule |
+|---|---|
+| `raw` | Set both coefficients to zero. |
+| `global` | Set $a$ to the empirical $\tau$ quantile of $e_i$ and $b=0$. |
+| `standardized` | Set $a=0$ and take the $\tau$ quantile of $e_i/r_i$ for $b$. |
+| `risk` | Use the same ratios with weights proportional to $r_i$. |
+| `two_parameter` | Minimize calibration check loss over both coefficients. |
+
+The risk rule follows from $\rho_\tau(e_i-b r_i)=r_i\rho_\tau(e_i/r_i-b)$.
+The two-parameter rule requires varying scales and can have multiple
+minimizers. None of these shifts changes the stored parameter draws.
+
+```{r compare}
+methods <- c("raw", "global", "standardized", "risk", "two_parameter")
+calibrate <- function(method) {
+  exal_calibrate(f, method, y = cal, X = X, scale_data = Z, split = TRUE)
+}
+models <- setNames(lapply(methods, calibrate), methods)
+q <- vapply(models, function(m) predict(m, X, future_scale = Z)$corrected,
+            numeric(length(x)))
+e <- test - q
+scores <- data.frame(check_loss = colMeans(e * (tau - (e < 0))),
+                     hit_rate = colMeans(e <= 0),
+                     quantile_rmse = sqrt(colMeans((truth - q)^2)))
+round(scores, 3)
+```
+
+Lower check loss is preferable. A hit rate close to $\tau$ can still
+hide errors that differ across the predictor range. Only a simulation
+with known truth allows the last column. If this comparison guides
+selection, reserve additional data for final assessment.
+
+## Refit with random case weights
+
+For $n$ observations, normalize independent exponential weights to sum
+to $n$. Each replication refits the entire static estimator. Here the
+separate calibration observations get an independent set of weights.
+With in-sample calibration, use `exal_calibrate(f, "standardized")` and
+the same weights enter estimation and correction. Passing `f` directly
+to `exal_uncertainty()` gives raw estimator uncertainty.
+
+```{r uncertainty}
+j <- c(7, 30, 54)
+u <- exal_uncertainty(models$standardized, B = 19, level = 0.90,
+                      newdata = X[j, , drop = FALSE],
+                      future_scale = Z[j, , drop = FALSE], seed = 210)
+round(data.frame(x = x[j], truth = truth[j], u$summary), 3)
+```
+
+```{r draws, fig.cap="Errors of the refitted quantile estimates relative to the simulation truth. Each dot represents one weighted refit."}
+errors <- sweep(u$draws, 2, truth[j], "-")
+plot(1:3, rep(0, 3), type = "n", xlim = c(0.7, 3.3),
+     ylim = range(0, errors), las = 1, xaxt = "n", xlab = "Predictor value",
+     ylab = "Estimated quantile minus truth")
+axis(1, at = 1:3, labels = round(x[j], 2))
+abline(h = 0, col = "#1B2435", lty = 2)
+for (k in 1:3) {
+  points(k + seq(-0.13, 0.13, length.out = nrow(errors)), errors[, k],
+         pch = 16, col = "#0072B2", cex = 0.8)
+}
+```
+
+The short run illustrates how one estimate per refit enters a pointwise
+percentile interval. With 19 replications a 5% endpoint is very noisy.
+Increase `B` substantially, repeat with different seeds and inspect endpoint
+stability before interpreting these intervals. To resume long runs, use
+a private `checkpoint` directory with a fixed seed, an identical saved
+fit, matching settings and the same package build. Keep a separate
+directory for each study.
+
+The intervals describe uncertainty in the estimator. Future outcomes also vary around the conditional
+quantile. Evaluate frequentist coverage by repeating the experiment on
+independent data sets. For dependent forecast records use calendar
+blocks as in `vignette("scale-dynamics", package = "exdqlm")`.

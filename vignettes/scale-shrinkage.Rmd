@@ -1,0 +1,131 @@
+---
+title: "Ridge and two regularized horseshoe priors"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Ridge and two regularized horseshoe priors}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 6.6,
+                      fig.height = 3.9, dpi = 120)
+```
+
+Shrinkage can suppress noise terms and attenuate real signals. On a small
+regression we can check both effects directly. We keep the likelihood,
+observations, predictor scaling and relative observation scale fixed.
+
+## Separate location and scale
+
+The first column of the location design is an intercept. Only two slopes
+are active. The observations have independent normal errors with known
+relative scales. At level $0.5$ the true conditional median is $X\beta$.
+
+```{r design}
+library(exdqlm)
+set.seed(241)
+n <- 90
+X <- cbind(intercept = 1, scale(matrix(rnorm(4 * n), nrow = n)))
+colnames(X) <- c("intercept", paste0("x", 1:4))
+beta <- c(1, 2, -1.5, rep(0, 2))
+truth <- drop(X %*% beta)
+r <- exp(0.25 * X[, "x1"])
+y <- truth + r * rnorm(n)
+sm <- exal_scale("known", offset = r)
+```
+
+If predictors require centering or rescaling in a prediction study,
+estimate these transformations on the training data and retain them for
+future inputs. Standardization changes what an equal prior scale means
+for different coefficients.
+
+## Fit the same median with three priors
+
+* `ridge` uses a Gaussian prior. Here the slopes have prior variance 4.
+* `rhs` uses the normalized Gaussian conditional of the regularized
+  horseshoe. A local scale and a common global scale allow different
+  degrees of shrinkage, with a slab limiting the conditional variance.
+* `rhs_ns` combines the horseshoe hierarchy with a Gaussian regularizing
+  factor at zero. This formulation supports inverse-gamma updates.
+  Its joint prior differs from the normalized formulation even if the
+  coefficient precision conditional on the scales agrees.
+
+Use the same intercept prior variance of 100 for all three fits. In
+the horseshoe specifications, `tau0` sets the global prior scale and
+`zeta2_fixed` fixes the slab variance. The intercept is unshrunk by
+the horseshoe layer. These choices illustrate the controls on this
+standardized design and may need adjustment elsewhere.
+
+```{r fits}
+control <- list(shrink_intercept = FALSE, intercept_prec = 0.01,
+                tau0 = 0.25, zeta2_fixed = 4)
+fit <- function(prior) {
+  ridge <- prior == "ridge"
+  exalStaticLDVB(y, X, p0 = 0.5, al.ind = TRUE,
+                 scale_model = sm, beta_prior = prior,
+                 V0 = if (ridge) diag(c(100, rep(4, 4))) else NULL,
+                 beta_prior_controls = if (ridge) NULL else control,
+                 max_iter = 300, tol = 1e-5, n.samp = 50,
+                 verbose = FALSE)
+}
+fits <- list(ridge = fit("ridge"), rhs = fit("rhs"), rhs_ns = fit("rhs_ns"))
+check_fit <- function(f) {
+  c(converged = isTRUE(f$converged),
+    collapse = isTRUE(f$beta_prior$summary$collapse_flag))
+}
+checks <- vapply(fits, check_fit, logical(2))
+checks
+stopifnot(all(checks["converged", ]), !any(checks["collapse", ]))
+```
+
+## Check active and inactive slopes separately
+
+An overall error can obscure excessive shrinkage of one active slope.
+Here the coefficient estimates are the means of the variational factors.
+
+```{r errors}
+est <- vapply(fits, function(f) as.numeric(f$qbeta$m), numeric(length(beta)))
+error <- est - beta
+rmse <- function(e) sqrt(colMeans(e^2))
+round(rbind(active = rmse(error[2:3, ]),
+            inactive = rmse(error[4:5, ]),
+            median_curve = rmse(X %*% est - truth)), 3)
+```
+
+```{r slopes, fig.cap="True slopes and estimated means. The intercept is omitted."}
+slopes <- cbind(truth = beta, est)[-1, ]
+cols <- c("#1B2435", "#0072B2", "#C65409", "#00836B")
+plot(1:4, slopes[, 1], type = "n", xlab = "Predictor", ylab = "Slope",
+     xaxt = "n", xlim = c(0.75, 4.25), ylim = range(slopes), las = 1)
+axis(1, at = 1:4, labels = colnames(X)[-1])
+abline(h = 0, col = "#BFC8D0")
+for (j in 1:4) {
+  points((1:4) + (j - 2.5) * 0.12, slopes[, j], col = cols[j],
+         pch = c(4, 16, 17, 15)[j], cex = 1.05)
+}
+legend("topright", colnames(slopes), col = cols, pch = c(4, 16, 17, 15),
+       bty = "n", ncol = 2, cex = 0.9)
+```
+
+The collapse warning is a heuristic for the two horseshoe fits. A
+successful stopping rule checks numerical convergence. To investigate
+an unexpectedly small active coefficient, vary `init_tau` while holding
+`tau0` fixed, repeat with independently initialized MCMC chains, and
+check predictions on held-out cases. For example, this call shows how
+to match the prior and observation model for the normalized horseshoe.
+
+```{r sampler, eval=FALSE}
+chain <- exalStaticMCMC(y, X, p0 = 0.5, al.ind = TRUE, scale_model = sm,
+                        beta_prior = "rhs", beta_prior_controls = control,
+                        n.burn = 2000, n.mcmc = 4000, verbose = FALSE)
+colMeans(as.matrix(chain$samp.beta))
+```
+
+Choose run lengths from chain diagnostics and Monte Carlo precision.
+The default normalized horseshoe variational update involves a local
+approximation. For a sensitivity check on this prior, pass
+`beta_prior_controls = c(control, list(rhs_vb = "gaussian"))` to
+`exalStaticLDVB()` with `beta_prior = "rhs"`. This fits a joint Gaussian
+factor for the free log scales. Compare holdout losses and active slopes
+across these approximations.
