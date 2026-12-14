@@ -767,14 +767,20 @@ check_ts = function(dat){
   E_pos <- mu + tau * Lambda
   E2_pos <- tau2 + mu^2 + tau * mu * Lambda
 
-  extreme_left <- is.finite(alpha) & alpha < -8
+  extreme_left <- is.finite(alpha) & alpha < -7
   if (any(extreme_left)) {
+    # I_j = integral t^j exp(-x*t - t^2/2) dt on the positive half-line.
+    # Its ratios r_j = I_j/I_(j-1) satisfy r_j = j/(x + r_(j+1)).
+    # Work with these directly so both moments retain precision.
     x <- -alpha[extreme_left]
-    mean_shift_std <- 1 / x - 2 / (x^3) + 10 / (x^5)
-    Lambda[extreme_left] <- x + mean_shift_std
-    E_pos[extreme_left] <- tau[extreme_left] * mean_shift_std
-    E2_std <- 1 - x * mean_shift_std
-    E2_pos[extreme_left] <- tau2[extreme_left] * pmax(E2_std, mean_shift_std^2)
+    r2 <- 0
+    for (j in 24:2) r2 <- j/(x+r2)
+    r1 <- 1/(x+r2)
+    Lambda[extreme_left] <- x+r1
+    tau <- rep_len(tau, length(alpha))
+    tau2 <- rep_len(tau2, length(alpha))
+    E_pos[extreme_left] <- tau[extreme_left]*r1
+    E2_pos[extreme_left] <- tau2[extreme_left]*r1*r2
   }
 
   E2_pos <- pmax(E2_pos, E_pos^2)
@@ -799,6 +805,14 @@ check_ts = function(dat){
   alpha <- mu / tau
   H <- 0.5 * log(2 * pi * tau2) + log(pmax(moments$Phi, 1e-12)) +
     0.5 * (1 - alpha * moments$Lambda)
+  left <- is.finite(alpha) & alpha < -7
+  if (any(left)) {
+    # The log normalizer and quadratic expectation both have order x^2.
+    # Cancel that term analytically using I_0 = 1 / Lambda.
+    scale <- rep_len(tau,length(alpha))[left]
+    H[left] <- log(scale)-log(moments$Lambda[left]) +
+      0.5*(1 - alpha[left]*(moments$mean[left]/scale))
+  }
   if (isTRUE(total)) sum(H) else H
 }
 
@@ -814,8 +828,10 @@ check_ts = function(dat){
   }
   S <- (S + t(S)) / 2
 
+  if (any(!is.finite(S))) stop("Covariance must be finite")
   if (p == 1L) {
-    sd1 <- sqrt(max(S[1, 1], 0))
+    if (S[1, 1] < 0) stop("Covariance must be positive semidefinite")
+    sd1 <- sqrt(S[1, 1])
     out <- matrix(mu[1] + stats::rnorm(ns, sd = sd1), ncol = 1L)
     colnames(out) <- names(mu)
     return(out)
@@ -824,7 +840,10 @@ check_ts = function(dat){
   L <- try(chol(S), silent = TRUE)
   if (inherits(L, "try-error")) {
     eig <- eigen(S, symmetric = TRUE)
-    vals <- pmax(eig$values, .Machine$double.eps)
+    tol <- 64*p*.Machine$double.eps*max(abs(eig$values))
+    if (min(eig$values) < -tol)
+      stop("Covariance must be positive semidefinite")
+    vals <- pmax(eig$values, 0)
     L <- eig$vectors %*% diag(sqrt(vals), p) %*% t(eig$vectors)
   }
 

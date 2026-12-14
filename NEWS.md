@@ -2,6 +2,11 @@
 
 ## Development preview
 
+- Stabilize exAL boundary probabilities, left-truncated Gaussian tails and
+  singular Gaussian draws. Extreme rejection draws may change RNG usage.
+- Guard normalized RHS scale saturation and include updated shrinkage factors
+  in scale-engine convergence checks. Use vector Legendre recurrences to
+  construct large quadrature rules with linear auxiliary memory.
 - Pool issued response paths, calibrate by lead block and predictable regime,
   and repeat these corrections within calendar block draws.
 - Record bounded static LDVB precision repairs and integrate large-order

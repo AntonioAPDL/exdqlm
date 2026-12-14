@@ -20,15 +20,22 @@ inline double normal_cdf(double x) {
     return 0.5 * erfc(-x * M_SQRT1_2);
 }
 
-inline double log_g_gamma(double gamma) {
-    double x = std::abs(gamma);
-    // Use R's pnorm in log-space for numerical stability at large |gamma|.
-    double logPhi = R::pnorm5(-x, 0.0, 1.0, 1, 1);
-    return std::log(2.0) + logPhi + 0.5 * x * x;
+// log{2 exp(x^2/2) Phi(-x)}. Subtracting the two large terms
+// directly loses precision in the implied AL rate at a shape boundary.
+inline long double log_g_precise(long double x) {
+    if (x < 1) return std::log1p(-std::erf(x/std::sqrt(2.L)))+x*x/2;
+    if (x < 12) return std::log(std::erfc(x/std::sqrt(2.L)))+x*x/2;
+    // Mills ratio expansion; at x >= 12 the next relative term is < 3e-18.
+    const long double v = 1/(x*x);
+    long double sum = 0;
+    for (int j=17;j>=1;--j) sum = -(2*j-1)*v*(1+sum);
+    return -0.2257913526447274323630976L - std::log(x) + std::log1p(sum);
 }
 
-inline double g_gamma(double gamma) {
-    return std::exp(log_g_gamma(gamma));
+inline double log_g_gamma(double gamma) {
+    const double x = std::abs(gamma);
+    if (x >= 12) return static_cast<double>(log_g_precise(x));
+    return std::log(2.0)+R::pnorm5(-x,0.0,1.0,1,1)+0.5*x*x;
 }
 
 // Derivative of g_gamma
@@ -133,7 +140,18 @@ void validate_and_compute_parameters(double gamma, double p0, double &p, double 
     }
 
     // Compute p and alpha
-    double g_val = g_gamma(gamma);
+    double g_val = std::exp(log_g_gamma(gamma));
+    // Preserve ordinary-rate draws while resolving the small rate via
+    // expm1 rather than subtracting nearly equal probabilities.
+    const long double target = gamma < 0 ? 1.L-p0 : p0;
+    if (std::abs(gamma) >= 12 || target > (1-1e-5)*g_val) {
+        const long double lp = std::log(target)-log_g_precise(std::abs(gamma));
+        const double small = static_cast<double>(-std::expm1(lp));
+        p = gamma < 0 ? small : static_cast<double>(std::exp(lp));
+        if (!(small>0 && p>0 && p<1)) stop("Shape too close to boundary");
+        alpha = gamma / small;
+        return;
+    }
     p = (gamma < 0) + (p0 - (gamma < 0)) / g_val;
     if (!(p>0 && p<1)) stop("Shape too close to boundary");
     alpha = std::abs(gamma) / ((gamma > 0) - p);
@@ -159,11 +177,11 @@ double gal_complement(double a) {
     return a < -M_LN2 ? std::log1p(-std::exp(a)) : std::log(-std::expm1(a));
 }
 
-double gal_value(double z, double p, double h, bool lower, bool density) {
+double gal_value(double z, double p, double h, bool lower, bool density, double shape) {
     if (std::isnan(z)) return z;
     if (!std::isfinite(z)) return density || ((z<0)==lower) ? -INF : 0;
-    if (h<0) return gal_value(-z,1-p,-h,!lower,density);
-    const double q = 1-p;
+    if (h<0) return gal_value(-z,1-p,-h,!lower,density,shape);
+    const double q = h>0 && p>1-1e-5 ? std::abs(shape)/h : 1-p;
     if (h==0) {
         if (density) return std::log(p)+std::log(q)+(z<0 ? q : -p)*z;
         const double log_tail = z<=0 ? std::log(p)+q*z : std::log(q)-p*z;
@@ -197,7 +215,7 @@ double dexal(double x, double p0 = 0.5, double mu = 0.0, double sigma = 1.0, dou
     if (!(sigma>0) || !std::isfinite(sigma)) stop("Error: sigma must be strictly positive and finite.");
     double p, alpha;
     validate_and_compute_parameters(gamma,p0,p,alpha);
-    const double l=gal_value((x-mu)/sigma,p,alpha,true,true)-std::log(sigma);
+    const double l=gal_value((x-mu)/sigma,p,alpha,true,true,gamma)-std::log(sigma);
     return log_ ? l : std::exp(l);
 }
 
@@ -206,7 +224,7 @@ double pexal(double q, double p0 = 0.5, double mu = 0.0, double sigma = 1.0, dou
     if (!(sigma>0) || !std::isfinite(sigma)) stop("Error: sigma must be strictly positive and finite.");
     double p, alpha;
     validate_and_compute_parameters(gamma,p0,p,alpha);
-    const double l=gal_value((q-mu)/sigma,p,alpha,lower_tail,false);
+    const double l=gal_value((q-mu)/sigma,p,alpha,lower_tail,false,gamma);
     return log_p ? l : std::exp(l);
 }
 
@@ -224,7 +242,7 @@ double qexal(double prob, double p0 = 0.5, double mu = 0.0, double sigma = 1.0, 
     }
     if (target==std::log(lower_tail ? p0 : 1-p0)) return mu;
     const auto below=[&](double t) {
-        const double a=gal_value(t,p,alpha,lower_tail,false);
+        const double a=gal_value(t,p,alpha,lower_tail,false,gamma);
         if (std::isnan(a)) stop("Nonfinite exAL inversion");
         return lower_tail ? a<target : a>target;
     };
@@ -254,7 +272,7 @@ double al_sample(double p) {
 
 // [[Rcpp::export(name = "rexal_cpp")]]
 NumericVector rexal(int n, double p0 = 0.5, double mu = 0.0, double sigma = 1.0, double gamma = 0.0) {
-    if (sigma <= 0) {
+    if (!(sigma>0) || !std::isfinite(sigma)) {
         stop("Error: sigma must be strictly positive.");
     }
     if (n <= 0) {

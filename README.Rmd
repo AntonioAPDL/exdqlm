@@ -462,3 +462,14 @@ ignore regimes. Use `exal_score(fit, test, as_of = end, monotone = TRUE)`
 for the final ordered outputs. Calendar bootstrap intervals condition on
 the supplied forecasts. Corrections here do not change simulated states.
 Check diagnostics including spd_repairs before retaining a readout.
+
+### Validation before simulation
+
+Check convergence together with grid_warning, scale_stalled and spd_repairs.
+For normalized RHS, inspect collapse_flag, scale_boundary and tau_lambda.
+A surviving large coefficient can coexist with near-zero global scale and a
+local scale at its cap. The scale engine rejects such stationary fits.
+Keep failed attempts and their seeds. Use the same prior and data when
+comparing starts. The default fixed grid is for compatibility. Refine tail
+fits and verify important results against independent integration. A small
+difference between two rules alone cannot exclude an unresolved mode.

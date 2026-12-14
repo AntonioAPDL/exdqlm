@@ -21,6 +21,17 @@ double rtruncnorm(double mean, double sd) {
         return NA_REAL;
     }
     double alpha = (a - mean) / sd;
+    if (alpha > 7.0) {
+        // Sample the positive excess directly. For an Exp(alpha) proposal
+        // the missing density factor is exp(-excess^2/2). Avoid forming
+        // Phi(alpha), which rounds to one and collapses the draw to zero.
+        if (!std::isfinite(alpha)) return NA_REAL;
+        for (;;) {
+            const double excess = R::rexp(1.0/alpha);
+            if (std::log(R::runif(0.0,1.0)) <= -0.5*excess*excess)
+                return sd*excess;
+        }
+    }
     double alpha_cdf = normal_cdf(alpha);
     if (!std::isfinite(alpha_cdf)) {
         return NA_REAL;
