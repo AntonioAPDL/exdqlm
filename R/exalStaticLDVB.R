@@ -1078,6 +1078,12 @@
 #' )
 #' fit_al$dqlm.ind
 #' }
+#' @param scale_model Optional [exal_scale()] specification. The opt-in R
+#'   engine supports structured variational inference or Gibbs with a
+#'   collapsed or conditional shape slice. NULL retains the legacy path.
+#' @param case_weights Optional nonnegative likelihood masses. Zero removes
+#'   a row. Nonunit weights select marginal slices in MCMC.
+#' @param fixed_gamma,fixed_sigma Optional fixed shape and baseline scale.
 #' @export
 exalStaticLDVB <- function(
   y, X, p0,
@@ -1095,7 +1101,8 @@ exalStaticLDVB <- function(
   n_samp_xi = 200,
   ld_controls = NULL,
   vb_control = NULL,
-  verbose = TRUE
+  verbose = TRUE,
+  scale_model = NULL, case_weights = NULL, fixed_gamma = NULL, fixed_sigma = NULL
 ){
   dqlm_supplied <- !missing(dqlm.ind)
 
@@ -1139,6 +1146,20 @@ exalStaticLDVB <- function(
     warn_rhs_b0 = !b0_missing,
     warn_rhs_V0 = !V0_missing
   )
+  if (!is.null(scale_model) || !is.null(case_weights) ||
+      !is.null(fixed_gamma) || !is.null(fixed_sigma)) {
+    if (dqlm.ind && !is.null(fixed_gamma) && fixed_gamma != 0)
+      stop("AL requires fixed_gamma = 0")
+    if (dqlm.ind) fixed_gamma <- 0
+    if (length(b0)!=p || !isSymmetric(V0)) stop("Invalid coefficient prior")
+    chol(V0)
+
+    if (length(ld_controls)) stop("Scale fits use structured quadrature. Set nodes in exal_scale()")
+    return(.scale_fit(y,X,p0,scale_model,"LDVB",n.samp,c(a_sigma,b_sigma),
+                      beta_prior_obj,gamma_bounds,log_prior_gamma,case_weights,
+                      fixed_gamma,fixed_sigma,maxit=max_iter,tol=tol,init=init,verbose=verbose))
+  }
+
   rhs_preflight <- NULL
   if (.static_is_rhs_family(beta_prior_obj$type)) {
     rhs_preflight <- .static_rhs_preflight_config(beta_prior_obj$controls)

@@ -1,0 +1,103 @@
+# A single refit specification fixes the prior and engine across case weights.
+.scale_lp <- function(bd, prior) {
+  force(bd); force(prior)
+  function(g) .gamma_log_prior_trunc_t(g, bd, prior)
+}
+
+.scale_fit <- function(y, X, tau, sm, engine, n, ig, pr, bd, lp=NULL, W=NULL,
+                       gfix=NULL,sfix=NULL,burn=0,thin=1,maxit=300,tol=1e-6,
+                       init=NULL,callback=NULL,dyn=NULL,warm=FALSE,collapse=TRUE,
+                       verbose=FALSE) {
+  start <- proc.time()[3]
+  .scale_count(n); .scale_count(burn,0); .scale_count(thin); .scale_count(maxit)
+  if(!length(y) || any(!is.finite(y)) || any(!is.finite(X)) ||
+     length(tau)!=1 || !is.finite(tau) || tau<=0 || tau>=1 ||
+     length(ig)!=2 || any(!is.finite(ig)) || min(ig)<=0 ||
+     length(bd)!=2 || any(!is.finite(bd)) || bd[1]>=0 || bd[2]<=0 ||
+     length(tol)!=1 || !is.finite(tol) || tol<=0) stop("Invalid observations, prior, bounds or tolerance")
+  if(!is.null(gfix) && (length(gfix)!=1 || !is.finite(gfix) || gfix<=bd[1] || gfix>=bd[2]))
+    stop("Fixed gamma outside support")
+  if(!is.null(sfix)) { .scale_positive(sfix); if(length(sfix)!=1) stop("Expected one baseline scale") }
+  if(is.null(lp)) lp <- .scale_lp(bd,NULL)
+  sm <- .scale_setup(sm,length(y))
+  if(is.null(W)) W <- rep(1,length(y))
+  if(!is.numeric(W) || length(W)!=length(y) || any(!is.finite(W)) || min(W)<0 ||
+     !any(W>0)) stop("Invalid case weights")
+  if(any(W==0)) {
+    keep <- W>0
+    X <- X[keep,,drop=FALSE]; y <- y[keep]; W <- W[keep]
+    if(!is.null(sm$Z)) sm$Z <- sm$Z[keep,,drop=FALSE]
+    if(!is.null(sm$offset)) sm$offset <- sm$offset[keep]
+  }
+  vb <- engine=="LDVB"
+  p <- ncol(X)
+  link <- if(sm$type %in% c("constant","known")) "fixed" else sm$type
+  offset <- if(sm$type=="known") as.numeric(sm$offset) else rep(1,length(y))
+  args <- list(y=y,X=X,tau=tau,pr=pr,Z=sm$Z,link=link,offset=offset,W=W,ig=ig,
+               gfix=gfix,sfix=sfix,bd=bd,lp=lp,sm=sm,dyn=dyn,init=init)
+  al <- isTRUE(gfix==0)
+  out <- list(y=y,X=X,p0=tau,dqlm.ind=al,n.burn=burn,n.mcmc=if(!vb)n,
+              n.samp=n,thin=thin,case_weights=W,fix.gamma=!is.null(gfix),
+              fix.sigma=!is.null(sfix),gam.init=gfix,sig.init=sfix)
+  if(is.null(dyn)) {
+    out$scale_refit <- list(y=y,X=X,tau=tau,sm=sm,engine=engine,n=n,ig=ig,pr=pr,bd=bd,
+                            lp=lp,gfix=gfix,sfix=sfix,burn=burn,thin=thin,maxit=maxit,
+                            tol=tol,init=init,warm=warm,collapse=collapse)
+  }
+  if(verbose) message(engine," / ",sm$type," scale (R)")
+  if(vb || warm) {
+    fit <- do.call(.scale_vb,c(args,list(maxit=maxit,tol=tol)))
+    if(!vb) args$init <- list(beta=fit$b,delta=fit$d,sigma=fit$s,gamma=fit$g)
+  }
+  if(vb) {
+    state <- fit$prior
+    out$qbeta <- list(m=fit$b,V=fit$V)
+    out$qv <- fit$qv
+    if(!al) out$qs <- fit$qs
+    out$iter <- fit$iter; out$converged <- fit$converged
+    out$misc <- list(elbo=fit$bound,p0=tau,p=p,n=length(y),bounds=bd)
+    out$qsiggam <- list(gamma_mean=fit$g,sigma_mean=fit$s,xi=fit$xi,
+                         factorization=if(al)"IG" else "structured_qgamma_qsigma_given_gamma",
+                         structured=list(grid=data.frame(gamma=fit$grid,weight=fit$weights,
+                           k=fit$k,chi=fit$chi,psi=fit$psi)))
+    out$diagnostics <- list(elbo=fit$bound,change=fit$change,
+                            objective=if(pr$type=="rhs" || (!is.null(dyn) && is.null(dyn$Q)))
+                              "proxy" else "quadrature", nodes=sm$nodes)
+    sm$q <- list(m=fit$d,V=fit$C,affine=fit$affine)
+    sm$draws <- switch(link,log=sweep(matrix(stats::rnorm(n*length(fit$d)),n)%*%chol(fit$C),2,fit$d,"+"),
+      affine=matrix(sample(fit$affine$nodes,n,TRUE,fit$affine$weights),n),fixed=NULL)
+    ids <- sample.int(length(fit$weights),n,TRUE,fit$weights)
+    g <- fit$grid[ids]
+    s <- if(is.null(sfix)) vapply(ids,function(j)
+      .scale_drawS(fit$k,fit$chi[j],fit$psi[j]),numeric(1)) else rep(sfix,n)
+    if(is.null(dyn)) b <- sweep(matrix(stats::rnorm(n*p),n)%*%chol(fit$V),2,fit$b,"+")
+  } else {
+    fit <- do.call(.scale_mc,c(args,list(n=n,burn=burn,thin=thin,callback=callback,collapse=collapse)))
+    state <- fit$state
+    b <- fit$draws[,seq_len(p),drop=FALSE]
+    last <- ncol(fit$draws)
+    if(last>p+2) sm$draws <- fit$draws[,seq.int(p+1,last-2),drop=FALSE]
+    g <- fit$draws[,last-1]; s <- fit$draws[,last]
+    out$diagnostics <- list(kernel=fit$kernel)
+    if(!is.null(fit$v)) {
+      out$samp.v <- coda::as.mcmc(fit$v)
+      if(!al) out$samp.s <- coda::as.mcmc(fit$h)
+    }
+    if(!is.null(fit$shrink)) {
+      out$samp.lambda <- fit$shrink[,seq_len(p),drop=FALSE]
+      out$samp.tau <- fit$shrink[,p+1]; out$samp.c2 <- fit$shrink[,p+2]
+    }
+  }
+  out$diagnostics$backend <- "R"
+  out$observation_scale <- sm
+  out$samp.sigma <- coda::as.mcmc(s)
+  out$samp.gamma <- coda::as.mcmc(g)
+  if(is.null(dyn)) {
+    out$samp.beta <- coda::as.mcmc(b)
+    out$beta_prior <- list(type=pr$type,controls=pr$controls,state=state,
+                             summary=if(vb) pr$summary_vb(state) else pr$summary_mcmc(state,b[n,]))
+    class(out) <- .exal_static_fit_class(paste0("exalStatic",engine))
+  } else out <- .scale_dynamic_output(out,dyn,fit,engine,n)
+  out$run.time <- unname(proc.time()[3]-start)
+  out
+}

@@ -169,6 +169,12 @@
 #' }
 #' @export
 #'
+#' @param scale_model Optional [exal_scale()] specification. The opt-in R
+#'   engine supports structured variational inference or Gibbs with a
+#'   collapsed or conditional shape slice. NULL retains the legacy path.
+#' @param case_weights Optional nonnegative likelihood masses. Zero removes
+#'   a row. Nonunit weights select marginal slices in MCMC.
+#' @param fixed_gamma,fixed_sigma Optional fixed shape and baseline scale.
 #' @examples
 #' \donttest{
 #' set.seed(123)
@@ -236,7 +242,8 @@ exalStaticMCMC <- function(
   trace.diagnostics = TRUE,
   trace.every = 1L,
   verbose = TRUE,
-  progress_callback = NULL
+  progress_callback = NULL,
+  scale_model = NULL, case_weights = NULL, fixed_gamma = NULL, fixed_sigma = NULL
 ){
   dqlm_supplied <- !missing(dqlm.ind)
 
@@ -285,6 +292,26 @@ exalStaticMCMC <- function(
     warn_rhs_b0 = !b0_missing,
     warn_rhs_V0 = !V0_missing
   )
+  if (!is.null(scale_model) || !is.null(case_weights) ||
+      !is.null(fixed_gamma) || !is.null(fixed_sigma)) {
+    if (dqlm.ind && !is.null(fixed_gamma) && fixed_gamma != 0)
+      stop("AL requires fixed_gamma = 0")
+    if (dqlm.ind) fixed_gamma <- 0
+    if (length(b0)!=p || !isSymmetric(V0)) stop("Invalid coefficient prior")
+    chol(V0)
+
+    kernel <- match.arg(mh.proposal)
+    if (!kernel %in% c("slice","collapsed_slice"))
+      stop("With scale_model use slice or collapsed_slice")
+    if (!is.null(vb_init_fit) || !is.null(vb_init_controls) || !is.null(sigmagam_controls) ||
+        gamma.substeps != 1 || p.global.eta.jump != 0)
+      stop("Unsupported scale-engine controls. Use init or init.from.vb without legacy controls")
+    return(.scale_fit(y,X,p0,scale_model,"MCMC",n.mcmc,c(a_sigma,b_sigma),
+                      beta_prior_obj,gamma_bounds,log_prior_gamma,case_weights,
+                      fixed_gamma,fixed_sigma,n.burn,thin,init=init,callback=progress_callback,
+                      warm=init.from.vb,collapse=kernel=="collapsed_slice",verbose=verbose))
+  }
+
   rhs_active_idx <- if (.static_is_rhs_family(beta_prior_obj$type)) {
     .static_rhs_active_idx(p, beta_prior_obj$controls$shrink_intercept)
   } else {
