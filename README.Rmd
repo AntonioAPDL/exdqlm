@@ -53,6 +53,50 @@ coefficients, and in-package post hoc synthesis across quantiles.
 
 ---
 
+## Development preview for varying observation scales
+
+Existing calls keep their original inference paths. An explicit
+`scale_model = exal_scale()` selects the R implementation of constant scale.
+Other specifications multiply the baseline sigma by a known positive vector,
+a log-linear relative scale or a bounded affine function. Supply a separate
+numeric design without an intercept for learned scales. Use the original
+column order and the same transformation for future inputs.
+
+```r
+library(exdqlm)
+set.seed(79)
+x <- seq(-1, 1, length.out = 60)
+y <- x + exp(.3 * x) * rnorm(length(x))
+fit <- exalStaticLDVB(y, cbind(1, x), .3, al.ind = TRUE,
+                     scale_model = exal_scale("log", Z = cbind(x)),
+                     max_iter = 500, verbose = FALSE)
+stopifnot(fit$converged)
+head(exal_quantile(fit))
+```
+
+The default signal is the mean fitted location. Use `target = "predictive"`
+to invert the mixture CDF. A shift from `exal_calibrate()` changes one
+quantile only. Evaluate it out of sample before adopting it. The raw method
+keeps the original estimate. The global method uses the residual quantile.
+Standardized and risk corrections use a quantile of residuals divided by
+relative scale, with the latter weighting by that scale. The two-parameter
+fit minimizes check loss in the intercept and scale directions and can be
+nonunique.
+
+`exal_uncertainty()` refits static models with normalized exponential weights.
+Use an independent calibration split when appropriate. Calendar-block
+weights on issued forecasts quantify uncertainty in a frozen correction
+conditional on those records. Fit each forecast on its own prefix, accounting
+for the reporting lag. Discount evolution is algorithmic. Use fixed
+`evolution` covariances and unit discounts for a specified Gaussian state law.
+The default forecast is marginal. Request `joint_path = TRUE` and
+`return.draws = TRUE` for aligned terminal-state paths.
+
+These intervals are pointwise and have no automatic coverage guarantee.
+Check convergence, tail information, block length and quadrature resolution.
+The R backend can be expensive for many refits. Run the worked examples with
+`source(system.file("examples", "scale-calibration.R", package = "exdqlm"))`.
+
 ## Installation
 
 CRAN (when available):

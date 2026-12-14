@@ -1,3 +1,21 @@
+# exdqlm 1.1.2.9000
+
+## Development preview
+
+- Add opt-in relative scales for static and dynamic AL and exAL fits using
+  R samplers and structured variational quadrature. Retain the three
+  existing static coefficient priors.
+- Add fixed state evolution, observation masks and terminal path forecasts.
+  Dynamic MCMC scale fits store retrospective mean conditional errors under
+  the legacy diagnostic key. Use issued records for forecast scoring.
+- Add static mixture inversion, separate quantile corrections, paired
+  weighted refits, rolling records, calendar-block calibration uncertainty
+  and a simulation-based trajectory interface. Coverage depends on the
+  sampling law, model, tuning and estimator.
+- Condition the legacy shape update on fixed sigma, remove spurious variance
+  for a fixed normalized horseshoe slab and stabilize GIG calculations.
+  Affected results can change even without a scale specification.
+
 # exdqlm 1.1.2
 
 ## Reproducibility fix
